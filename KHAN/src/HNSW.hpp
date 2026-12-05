@@ -6,7 +6,7 @@
  * 
  * Uses an angular range based stopping conditions and a hierarchical graph structure to perform approximate nearest neighbor search.
  */
-
+// UPDATE: Add a structure where we can directly test as soon as a dot product is taken and it satisfies our threshold its added to the items to be returned
 
 
 class HNSW{
@@ -63,7 +63,10 @@ public:
         keepPrunedConnections_(false)
     {
         // UPDATE: ep_ needs special handling for empty graph.
+        // UPDATE: Why am I creating a graph of size num_features_? There will be one graph per bucket so this is horrible !!
+        // Maybe here I was just trying to make a single Global HNSW graph??
         hnsw_graph_.resize(num_features_);
+        // UPDATE: Dot Products will come from a different place and not be local to each graph.
         dot_products_.assign(num_features_, 2.0f);
         visited_.assign(num_features_, false);
         // Insert the points sequentially and build the hnsw_graph_
@@ -190,7 +193,7 @@ public:
             // Extend the candidate list with neighbors of the candidates
             for(const uint& candidate : C){
                 const Node& candidate_node = hnsw_graph_[candidate];
-                if(layer <= candidate_node.max_layer){
+                if(layer <= candidate_node.max_layer){ //Again is this just a sanity check?
                     uint offset = candidate_node.offsets[layer];
                     uint degree = candidate_node.degrees[layer];
                     for(uint i = 0; i < degree; ++i){
@@ -247,6 +250,8 @@ public:
      */
     // UPDATE: This part needs to be reconfigured since we should rather pass the query vector than the item_id.
      vector<uint> search_layer(uint query, uint ep, uint ef, uint layer){
+        // UPDATE: If we go about a paralelized approach we need a visited_ vector for each mini HNSW or better yet for each mask, however if it is a serialized approach you only need one for the entire Index. 
+        // UPDATE: Shouldn't ep be a vector of entry points?
         visited_[ep] = true;
         reset_visited_.push_back(ep);
         vector<uint> Found_Neighbors;
@@ -254,13 +259,14 @@ public:
         Candidates.push_back(ep);
         Found_Neighbors.push_back(ep);
         while(!Candidates.empty()){
+            //UPDATE: This will create unnecessary delays, use a min-heap to get the closest candidate and the farthest neighbor in O(log n) time instead of O(n) time.
             uint closest_candidate = get_closest_point(query, Candidates);
             uint farthest_neighbor = get_farthest_point(query, Found_Neighbors);
             if(dot_products_[closest_candidate] < dot_products_[farthest_neighbor]){
                 break;
             }
             const Node& closest_candidate_node = hnsw_graph_[closest_candidate];
-            if(layer <= closest_candidate_node.max_layer){
+            if(layer <= closest_candidate_node.max_layer){ //What is this line? is this just like a sanity check?
                 uint offset = closest_candidate_node.offsets[layer];
                 uint degree = closest_candidate_node.degrees[layer];
                 for(uint i = 0; i < degree; ++i){
@@ -269,7 +275,9 @@ public:
                         visited_[neighbor] = true;
                         reset_visited_.push_back(neighbor);
                         farthest_neighbor = get_farthest_point(query, Found_Neighbors);
-                        
+
+
+                        // UPDATE: This part really comes up a lot would be really nice to abstract it into a class that does this
                         if(dot_products_[neighbor] == 2.0f){
                             dot_products_[neighbor] = data_eigen_.row(query).dot(data_eigen_.row(neighbor));
                             reset_dot_products_.push_back(neighbor);
@@ -279,6 +287,7 @@ public:
                             Found_Neighbors.push_back(neighbor);
                             if(Found_Neighbors.size() > ef){
                                 uint worst_neighbor = get_farthest_point(query, Found_Neighbors);
+                                // UPDATE: This loop really shows why this should be a max-heap
                                 // Remove the worst neighbor from Found_Neighbors
                                 for (size_t i = 0; i < Found_Neighbors.size(); ++i) {
                                     if (Found_Neighbors[i] == worst_neighbor) {
@@ -293,6 +302,7 @@ public:
                 }
             }
         }
+        //UPDATE: This visited business be abstracted into a single function.
         for(const uint& id : reset_visited_){
             visited_[id] = false;
         }
