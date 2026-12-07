@@ -48,8 +48,8 @@ public:
         num_features_(num_features),
         debug_(debug),
         M_(M),
-        M_max_(M * 2),
-        M0_max_(M * 4),
+        M_max_(M ),
+        M0_max_(M * 2),
         efConstruction_(efConstruction),
         ef_(ef),
         mL_(mL > 0.0 ? mL : 1.0 / std::log(M)),
@@ -65,6 +65,7 @@ public:
         // UPDATE: Dot Products will come from a different place and not be local to each graph.
         dot_products_.assign(num_features_, 2.0f);
         visited_.assign(num_features_, false);
+
         // Insert the points sequentially and build the hnsw_graph_
         ProgressBar progress(num_features_);
 
@@ -77,13 +78,18 @@ public:
 
 
     }
-    // UPDATE: Need to check if adding neighbors is violating M parameters
+
     void update_graph(uint item_id, vector<uint> &selected_neighbors, uint layer){
         Node &x = hnsw_graph_[item_id];
         x.neighbors[layer] = selected_neighbors;
+        uint max_neighbors = (layer == 0) ? M0_max_ : M_max_;
         for (const uint& neighbor : selected_neighbors) {
-            // need to enforce M here
+
             hnsw_graph_[neighbor].neighbors[layer].push_back(item_id);
+            if(hnsw_graph_[neighbor].neighbors[layer].size() > max_neighbors){
+                Eigen::VectorXf query = data_eigen_.row(neighbor).transpose();
+                hnsw_graph_[neighbor].neighbors[layer] = select_neighbors_uncached( query, hnsw_graph_[neighbor].neighbors[layer], max_neighbors );
+            }
         }
         
 
@@ -228,14 +234,7 @@ public:
             for(const uint& candidate : C){
                 const Node& candidate_node = hnsw_graph_[candidate];
                 if(layer <= candidate_node.max_layer){ //Again is this just a sanity check?
-                    // uint offset = candidate_node.offsets[layer];
-                    // uint degree = candidate_node.degrees[layer];
-                    // for(uint i = 0; i < degree; ++i){
-                    //     if(W_set.find(candidate_node.neighbors[offset + i]) == W_set.end()){
-                    //         W.push_back(candidate_node.neighbors[offset + i]);
-                    //         W_set.insert(candidate_node.neighbors[offset + i]);
-                    //     }
-                    // }
+                    
                     for(const uint& neighbor : candidate_node.neighbors[layer]){
                         if(W_set.find(neighbor) == W_set.end()){
                             W.push_back(neighbor);
@@ -256,7 +255,7 @@ public:
             float similarity_W = dot_products_[closest_point];
             bool add_to_selected = true;
             for(const uint& selected : selected_neighbors){
-                // useless dot products unique to hnsw
+                // useless dot products unique to hnsw (Question : can it happen that these cause us to become worse than bruteforce? maybe count all dot products taken ? )
                 float similarity_selected_neighbors = data_eigen_.row(closest_point).dot(data_eigen_.row(selected));
                 if(similarity_selected_neighbors > similarity_W){
                     add_to_selected = false;
@@ -277,6 +276,81 @@ public:
                 selected_neighbors.push_back(closest_point);
             }
         }
+        return selected_neighbors;
+    }
+
+    /**
+     * @brief Does not cache dot products and selects neighbors based on the heuristic technique described in the HNSW paper. Basically minimize the distance between the neighbors and the query point while maximizing the distance between the neighbors themselves.
+     * @param query The query vector.
+     * @param C The list of candidate points.
+     * @param M The maximum number of neighbors to select.
+
+     * @return M elements selected from C based on the heuristic technique.
+     */
+    vector<uint> select_neighbors_uncached( const Eigen::VectorXf& query, const vector<uint>& C, uint M ) {
+        vector<uint> W = C;
+        vector<uint> W_d;
+        vector<uint> selected_neighbors;
+
+        while (!W.empty() && selected_neighbors.size() < M) {
+
+            // Find the candidate closest to query (highest cosine similarity).
+            uint best_index = 0;
+            float best_similarity = -std::numeric_limits<float>::infinity();
+
+            for (uint i = 0; i < W.size(); ++i) {
+                float sim = query.dot(data_eigen_.row(W[i]).transpose());
+
+                if (sim > best_similarity) {
+                    best_similarity = sim;
+                    best_index = i;
+                }
+            }
+
+            uint closest_point = W[best_index];
+            W[best_index] = W.back();
+            W.pop_back();
+
+            bool add_to_selected = true;
+
+            for (const uint& selected : selected_neighbors) {
+                float similarity_selected =
+                    data_eigen_.row(closest_point).dot(
+                        data_eigen_.row(selected)
+                    );
+
+                if (similarity_selected > best_similarity) {
+                    add_to_selected = false;
+                    break;
+                }
+            }
+
+            if (add_to_selected) {
+                selected_neighbors.push_back(closest_point);
+            } else {
+                W_d.push_back(closest_point);
+            }
+        }
+
+        // Preserve the keepPrunedConnections behavior.
+        while (selected_neighbors.size() < M && !W_d.empty()) {
+            uint best_index = 0;
+            float best_similarity = -std::numeric_limits<float>::infinity();
+
+            for (uint i = 0; i < W_d.size(); ++i) {
+                float sim = query.dot(data_eigen_.row(W_d[i]).transpose());
+
+                if (sim > best_similarity) {
+                    best_similarity = sim;
+                    best_index = i;
+                }
+            }
+
+            selected_neighbors.push_back(W_d[best_index]);
+            W_d[best_index] = W_d.back();
+            W_d.pop_back();
+        }
+
         return selected_neighbors;
     }
 
@@ -308,9 +382,7 @@ public:
             }
             const Node& closest_candidate_node = hnsw_graph_[closest_candidate];
             if(layer <= closest_candidate_node.max_layer){ //What is this line? is this just like a sanity check?
-                // uint offset = closest_candidate_node.offsets[layer];
-                // uint degree = closest_candidate_node.degrees[layer];
-                // for(uint i = 0; i < degree; ++i){
+                
                 for(const uint& neighbor : closest_candidate_node.neighbors[layer]){
                     // uint neighbor = closest_candidate_node.neighbors[offset + i];
                     if(!visited_[neighbor]){
