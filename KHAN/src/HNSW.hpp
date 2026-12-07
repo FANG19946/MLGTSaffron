@@ -1,6 +1,6 @@
 #ifndef A7F3C921_5D84_4B6E_9A12_E8C4F07B3D56
 #define A7F3C921_5D84_4B6E_9A12_E8C4F07B3D56
-
+#include "ProgressBar.hpp"
 /**
  * @brief Hierarchical Navigable Small World implementation.
  * 
@@ -13,9 +13,7 @@ class HNSW{
 private:
     struct Node{
         uint max_layer;
-        vector<uint> degrees;
-        vector<uint> offsets;
-        vector<uint> neighbors;
+        vector<vector<uint>> neighbors;
     };
     const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data_eigen_;
 
@@ -30,7 +28,7 @@ public:
     uint M0_max_;
     uint efConstruction_;
     uint ef_;
-    uint mL_;
+    double mL_;
     uint ep_;
     uint max_layer_;
     bool extendCandidates_;
@@ -43,7 +41,7 @@ public:
     std::uniform_real_distribution<double> dist_;
     vector<Node> hnsw_graph_;
 
-    HNSW( const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, double num_degrees = 10, uint M = 16, uint efConstruction = 200, uint ef = 50, uint mL = 0, uint ep = 0, int debug = 0):
+    HNSW( const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, double num_degrees = 10, uint M = 16, uint efConstruction = 200, uint ef = 50, double mL = 0.0 , uint ep = 0, int debug = 0):
         data_eigen_(data),
         dimension_(data.cols()),
         num_degrees_(num_degrees),
@@ -54,7 +52,7 @@ public:
         M0_max_(M * 4),
         efConstruction_(efConstruction),
         ef_(ef),
-        mL_(mL),
+        mL_(mL > 0.0 ? mL : 1.0 / std::log(M)),
         rng_(42),
         dist_(0.0, 1.0),
         ep_(ep),
@@ -62,66 +60,102 @@ public:
         extendCandidates_(false),
         keepPrunedConnections_(false)
     {
-        // UPDATE: ep_ needs special handling for empty graph.
-        // UPDATE: Why am I creating a graph of size num_features_? There will be one graph per bucket so this is horrible !!
-        // Maybe here I was just trying to make a single Global HNSW graph??
+        
         hnsw_graph_.resize(num_features_);
         // UPDATE: Dot Products will come from a different place and not be local to each graph.
         dot_products_.assign(num_features_, 2.0f);
         visited_.assign(num_features_, false);
         // Insert the points sequentially and build the hnsw_graph_
-        for(uint i = 0; i < num_features_; ++i){
+        ProgressBar progress(num_features_);
+
+        for (uint i = 0; i < num_features_; ++i) {
             insert(i);
+            progress.update(i + 1);
         }
+
+        std::cout << "\nHNSW indexing complete.\n";
 
 
     }
+    // UPDATE: Need to check if adding neighbors is violating M parameters
+    void update_graph(uint item_id, vector<uint> &selected_neighbors, uint layer){
+        Node &x = hnsw_graph_[item_id];
+        x.neighbors[layer] = selected_neighbors;
+        for (const uint& neighbor : selected_neighbors) {
+            // need to enforce M here
+            hnsw_graph_[neighbor].neighbors[layer].push_back(item_id);
+        }
+        
+
+    }
+
+
+    // UPDATE: The current implementation adds all the points in the dataset to the graph id wise but ideally it should be added one vector at a time. I am willing to let it be as it is right now.
     /**
      * @brief Inserts a point in the HNSW graph.
      * @param item_id The ID of the item to insert.
      */
     void insert(uint item_id){
-        double x = dist(rng_);
+        double x = std::max(dist_(rng_), std::numeric_limits<double>::min());
+        Eigen::VectorXf query = data_eigen_.row(item_id).transpose();
         hnsw_graph_[item_id].max_layer = static_cast<uint>(-std::log(x) * mL_);
-        if(hnsw_graph_[item_id].max_layer > max_layer_){
+        
+
+        hnsw_graph_[item_id].neighbors.resize(hnsw_graph_[item_id].max_layer + 1);
+
+        // First node: initialize the entry point and return
+        if (item_id == 0) {
+            ep_ = item_id;
             max_layer_ = hnsw_graph_[item_id].max_layer;
+            return;
         }
-        hnsw_graph_[item_id].degrees.resize(hnsw_graph_[item_id].max_layer + 1);
-        hnsw_graph_[item_id].offsets.resize(hnsw_graph_[item_id].max_layer + 1);
 
         vector<uint> W;
         uint ep = ep_; 
         // Finding Entry Points till the layer in which the item appears is reached.
         for(uint layer = max_layer_; layer > hnsw_graph_[item_id].max_layer; --layer){
             // Search for neighbors in the current layer
-            W = search_layer(item_id, ep, 1, layer);
+            W = search_layer(query, ep, 1, layer);
             // Get closest point to query item_id.
-            ep = get_closest_point(item_id, W);
+            ep = get_closest_point(query, W);
             
         }
-        for(int layer = hnsw_graph_[item_id].max_layer; layer >=0; --layer){
-            W = search_layer(item_id, ep, efConstruction_, layer);
+        for(int layer = std::min(max_layer_, hnsw_graph_[item_id].max_layer); layer >=0; --layer){
+            W = search_layer(query, ep, efConstruction_, layer);
             // Select M closest neighbors from W
-            vector<uint> selected_neighbors = select_neighbors(item_id, W, M_);
+            vector<uint> selected_neighbors = select_neighbors(query, W, M_, layer);
             // Update the graph with the new neighbors
             update_graph(item_id, selected_neighbors, layer);
-            if(layer > 0){
-                ep = get_closest_point(item_id, selected_neighbors);
+            if(layer > 0 && !selected_neighbors.empty()){
+                // Dont use one enter point make it a vector and pass all as enter points
+                ep = get_closest_point(query, selected_neighbors);
             }
         }
+
+ 
+        if(hnsw_graph_[item_id].max_layer > max_layer_){
+            max_layer_ = hnsw_graph_[item_id].max_layer;
+            ep_ = item_id;
+        }
+
+        //reset the dot products for the next search
+        for(const uint& id : reset_dot_products_){
+            dot_products_[id] = 2.0f;
+        }
+        reset_dot_products_.clear();
 
 
         
     }
 
-    // UPDATE: This part needs to be reconfigured since we should rather pass the query vector than the item_id.
+
     /**
      * @brief Gives the closest point's item_id from the query item_id from the list of candidates W and deletes it from W.
-     * @param query_id The item_id of the query point.
+     * @param query The query vector.
      * @param W The list of candidate points.
      * @return The item_id of the closest point.
      */
-    uint get_closest_point(uint query_id,  vector<uint>& W) {
+    uint get_closest_point(const Eigen::VectorXf& query,  vector<uint>& W) {
         float best_similarity = -1.0f;
         uint best_item_id = 0;
         uint best_index = 0;
@@ -129,7 +163,7 @@ public:
         for (size_t i = 0; i < W.size(); ++i) {
             uint candidate_id = W[i];
             if(dot_products_[candidate_id] == 2.0f){
-                dot_products_[candidate_id] = data_eigen_.row(query_id).dot(data_eigen_.row(candidate_id));
+                dot_products_[candidate_id] = query.dot(data_eigen_.row(candidate_id).transpose());    
                 reset_dot_products_.push_back(candidate_id);
             } 
             float similarity = dot_products_[candidate_id];
@@ -147,12 +181,12 @@ public:
     }
 
     /**
-     * @brief Gives the farthest point's item_id from the query item_id from the list of candidates W and deletes it from W.
-     * @param query_id The item_id of the query point.
+     * @brief Gives the farthest point's item_id from the query item_id from the list of candidates W.
+     * @param query The query vector.
      * @param W The list of candidate points.
      * @return The item_id of the farthest point.
      */
-    uint get_farthest_point(uint query_id,  vector<uint>& W) {
+    uint get_farthest_point(const Eigen::VectorXf& query,  vector<uint>& W) {
         float worst_similarity = 1.0f;
         uint worst_item_id = 0;
         uint worst_index = 0;
@@ -160,7 +194,7 @@ public:
         for (size_t i = 0; i < W.size(); ++i) {
             uint candidate_id = W[i];
             if(dot_products_[candidate_id] == 2.0f){
-                dot_products_[candidate_id] = data_eigen_.row(query_id).dot(data_eigen_.row(candidate_id));
+                dot_products_[candidate_id] = query.dot(data_eigen_.row(candidate_id).transpose()); 
                 reset_dot_products_.push_back(candidate_id);
             } 
             float similarity = dot_products_[candidate_id];
@@ -176,7 +210,7 @@ public:
 
     /**
      * @brief Selects neighbors based on the heuristic technique described in the HNSW paper. Basically minimize the distance between the neighbors and the query point while maximizing the distance between the neighbors themselves.
-     * @param query The item_id of the query point.
+     * @param query The query vector.
      * @param C The list of candidate points.
      * @param M The maximum number of neighbors to select.
      * @param layer The layer in which the neighbors are being selected.
@@ -185,7 +219,7 @@ public:
 
      * @return M elements selected from C based on the heuristic technique.
      */
-     vector<uint> select_neighbors(uint query, const vector<uint>& C, uint M, uint layer, bool extendCandidates = false, bool keepPrunedConnections = false){
+     vector<uint> select_neighbors(const Eigen::VectorXf& query, const vector<uint>& C, uint M, uint layer, bool extendCandidates = false, bool keepPrunedConnections = false){
         vector<uint> W = C;
         unordered_set<uint> W_set(W.begin(), W.end());
         
@@ -194,12 +228,18 @@ public:
             for(const uint& candidate : C){
                 const Node& candidate_node = hnsw_graph_[candidate];
                 if(layer <= candidate_node.max_layer){ //Again is this just a sanity check?
-                    uint offset = candidate_node.offsets[layer];
-                    uint degree = candidate_node.degrees[layer];
-                    for(uint i = 0; i < degree; ++i){
-                        if(W_set.find(candidate_node.neighbors[offset + i]) == W_set.end()){
-                            W.push_back(candidate_node.neighbors[offset + i]);
-                            W_set.insert(candidate_node.neighbors[offset + i]);
+                    // uint offset = candidate_node.offsets[layer];
+                    // uint degree = candidate_node.degrees[layer];
+                    // for(uint i = 0; i < degree; ++i){
+                    //     if(W_set.find(candidate_node.neighbors[offset + i]) == W_set.end()){
+                    //         W.push_back(candidate_node.neighbors[offset + i]);
+                    //         W_set.insert(candidate_node.neighbors[offset + i]);
+                    //     }
+                    // }
+                    for(const uint& neighbor : candidate_node.neighbors[layer]){
+                        if(W_set.find(neighbor) == W_set.end()){
+                            W.push_back(neighbor);
+                            W_set.insert(neighbor);
                         }
                     }
                 }
@@ -216,6 +256,7 @@ public:
             float similarity_W = dot_products_[closest_point];
             bool add_to_selected = true;
             for(const uint& selected : selected_neighbors){
+                // useless dot products unique to hnsw
                 float similarity_selected_neighbors = data_eigen_.row(closest_point).dot(data_eigen_.row(selected));
                 if(similarity_selected_neighbors > similarity_W){
                     add_to_selected = false;
@@ -241,15 +282,15 @@ public:
 
     /**
      * @brief Search a layer of the HNSW graph for neighbors of a query point.
-     * @param query The item_id of the query point.
+     * @param query The query vector.
      * @param ep The item_id of the entry point for the search.
      * @param ef The number of candidates to consider during the search.
      * @param layer The layer in which the neighbors are being selected.
 
      * @return Elements that are closest to the query point according to the similarity threshold.
      */
-    // UPDATE: This part needs to be reconfigured since we should rather pass the query vector than the item_id.
-     vector<uint> search_layer(uint query, uint ep, uint ef, uint layer){
+
+     vector<uint> search_layer(const Eigen::VectorXf& query, uint ep, uint ef, uint layer){
         // UPDATE: If we go about a paralelized approach we need a visited_ vector for each mini HNSW or better yet for each mask, however if it is a serialized approach you only need one for the entire Index. 
         // UPDATE: Shouldn't ep be a vector of entry points?
         visited_[ep] = true;
@@ -267,10 +308,11 @@ public:
             }
             const Node& closest_candidate_node = hnsw_graph_[closest_candidate];
             if(layer <= closest_candidate_node.max_layer){ //What is this line? is this just like a sanity check?
-                uint offset = closest_candidate_node.offsets[layer];
-                uint degree = closest_candidate_node.degrees[layer];
-                for(uint i = 0; i < degree; ++i){
-                    uint neighbor = closest_candidate_node.neighbors[offset + i];
+                // uint offset = closest_candidate_node.offsets[layer];
+                // uint degree = closest_candidate_node.degrees[layer];
+                // for(uint i = 0; i < degree; ++i){
+                for(const uint& neighbor : closest_candidate_node.neighbors[layer]){
+                    // uint neighbor = closest_candidate_node.neighbors[offset + i];
                     if(!visited_[neighbor]){
                         visited_[neighbor] = true;
                         reset_visited_.push_back(neighbor);
@@ -279,7 +321,7 @@ public:
 
                         // UPDATE: This part really comes up a lot would be really nice to abstract it into a class that does this
                         if(dot_products_[neighbor] == 2.0f){
-                            dot_products_[neighbor] = data_eigen_.row(query).dot(data_eigen_.row(neighbor));
+                            dot_products_[neighbor] = query.dot(data_eigen_.row(neighbor).transpose()); 
                             reset_dot_products_.push_back(neighbor);
                         }
                         if(dot_products_[neighbor] > dot_products_[farthest_neighbor] || Found_Neighbors.size() < ef){
@@ -311,14 +353,29 @@ public:
     }
 
 
-    vector<uint> search(uint query_id, uint ef){
+    vector<uint> search(const Eigen::VectorXf& query, uint K, uint ef){
         vector<uint> Found_Neighbors;
         uint ep = ep_;
         for(uint layer = max_layer_; layer > 0; --layer){
-            Found_Neighbors = search_layer(query_id, ep, 1, layer);
-            ep = get_closest_point(query_id, Found_Neighbors);
+            Found_Neighbors = search_layer(query, ep, 1, layer);
+            ep = get_closest_point(query, Found_Neighbors);
         }
-        Found_Neighbors = search_layer(query_id, ep, ef, 0);
+        Found_Neighbors = search_layer(query, ep, ef, 0);
+        std::sort( Found_Neighbors.begin(), Found_Neighbors.end(),
+            [&](uint a, uint b){
+                return dot_products_[a] > dot_products_[b];
+            }
+        );
+
+        // Keep the K closest neighbors
+        if(Found_Neighbors.size() > K){
+            Found_Neighbors.resize(K);
+        }
+        //Reset the dot products for the next search
+        for(const uint& id : reset_dot_products_){
+            dot_products_[id] = 2.0f;
+        }
+        reset_dot_products_.clear();
         return Found_Neighbors;
     }
 
