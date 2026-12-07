@@ -117,13 +117,14 @@ public:
         }
 
         vector<uint> W;
-        uint ep = ep_; 
+        // uint ep = ep_; 
+        vector<uint> ep = {ep_};
         // Finding Entry Points till the layer in which the item appears is reached.
         for(uint layer = max_layer_; layer > hnsw_graph_[item_id].max_layer; --layer){
             // Search for neighbors in the current layer
             W = search_layer(query, ep, 1, layer);
             // Get closest point to query item_id.
-            ep = get_closest_point(query, W);
+            ep = {get_closest_point(query, W)};
             
         }
         for(int layer = std::min(max_layer_, hnsw_graph_[item_id].max_layer); layer >=0; --layer){
@@ -132,9 +133,9 @@ public:
             vector<uint> selected_neighbors = select_neighbors(query, W, M_, layer);
             // Update the graph with the new neighbors
             update_graph(item_id, selected_neighbors, layer);
-            if(layer > 0 && !selected_neighbors.empty()){
-                // Dont use one enter point make it a vector and pass all as enter points
-                ep = get_closest_point(query, selected_neighbors);
+            if(layer > 0 && !W.empty()){
+
+                ep = W; 
             }
         }
 
@@ -364,15 +365,25 @@ public:
      * @return Elements that are closest to the query point according to the similarity threshold.
      */
 
-     vector<uint> search_layer(const Eigen::VectorXf& query, uint ep, uint ef, uint layer){
+     vector<uint> search_layer(const Eigen::VectorXf& query, const vector<uint> &ep, uint ef, uint layer){
         // UPDATE: If we go about a paralelized approach we need a visited_ vector for each mini HNSW or better yet for each mask, however if it is a serialized approach you only need one for the entire Index. 
-        // UPDATE: Shouldn't ep be a vector of entry points?
-        visited_[ep] = true;
-        reset_visited_.push_back(ep);
+
         vector<uint> Found_Neighbors;
         vector<uint> Candidates;
-        Candidates.push_back(ep);
-        Found_Neighbors.push_back(ep);
+        for( uint enter_point : ep){
+            if(!visited_[enter_point]){
+                visited_[enter_point] = true;
+                reset_visited_.push_back(enter_point);
+
+                Found_Neighbors.push_back(enter_point);
+                Candidates.push_back(enter_point);
+            }
+            
+
+        }
+        
+        // Candidates.push_back(ep);
+        // Found_Neighbors.push_back(ep);
         while(!Candidates.empty()){
             //UPDATE: This will create unnecessary delays, use a min-heap to get the closest candidate and the farthest neighbor in O(log n) time instead of O(n) time.
             uint closest_candidate = get_closest_point(query, Candidates);
@@ -384,7 +395,7 @@ public:
             if(layer <= closest_candidate_node.max_layer){ //What is this line? is this just like a sanity check?
                 
                 for(const uint& neighbor : closest_candidate_node.neighbors[layer]){
-                    // uint neighbor = closest_candidate_node.neighbors[offset + i];
+
                     if(!visited_[neighbor]){
                         visited_[neighbor] = true;
                         reset_visited_.push_back(neighbor);
@@ -427,10 +438,10 @@ public:
 
     vector<uint> search(const Eigen::VectorXf& query, uint K, uint ef){
         vector<uint> Found_Neighbors;
-        uint ep = ep_;
+        vector<uint> ep = {ep_};
         for(uint layer = max_layer_; layer > 0; --layer){
             Found_Neighbors = search_layer(query, ep, 1, layer);
-            ep = get_closest_point(query, Found_Neighbors);
+            ep = {get_closest_point(query, Found_Neighbors)};
         }
         Found_Neighbors = search_layer(query, ep, ef, 0);
         std::sort( Found_Neighbors.begin(), Found_Neighbors.end(),
