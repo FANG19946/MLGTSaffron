@@ -9,6 +9,48 @@
 // UPDATE: Add a structure where we can directly test as soon as a dot product is taken and it satisfies our threshold its added to the items to be returned
 
 
+
+
+struct ClosestCompare {
+    const vector<float>* dot_products;
+
+    bool operator()(uint a, uint b) const {
+        return (*dot_products)[a] < (*dot_products)[b];
+    }
+};
+
+struct FarthestCompare {
+    const vector<float>* dot_products;
+
+    bool operator()(uint a, uint b) const {
+        return (*dot_products)[a] > (*dot_products)[b];
+    }
+};
+
+// Heaps for getting closest and furthest neighbors
+template <typename T, typename Container, typename Compare>
+class Heap : public std::priority_queue<T, Container, Compare> {
+public:
+    using std::priority_queue<T, Container, Compare>::priority_queue;
+
+    Container& get_container() {
+        return this->c;
+    }
+    const Container& get_container() const {
+        return this->c;
+    }
+
+    Container extract_container() {
+        return std::move(this->c);
+    }
+};
+
+using ClosestHeap = Heap<uint, vector<uint>, ClosestCompare>;
+using FarthestHeap = Heap<uint, vector<uint>, FarthestCompare>;
+
+
+
+
 class HNSW{
 private:
     struct Node{
@@ -92,7 +134,7 @@ public:
             }
         }
         
-
+        
     }
 
 
@@ -116,26 +158,35 @@ public:
             return;
         }
 
-        vector<uint> W;
-        // uint ep = ep_; 
+        // auto cmp = [&](uint a, uint b) {
+        //     return dot_products_[a] < dot_products_[b];
+        // };
+        // std::priority_queue<uint, vector<uint>, decltype(cmp)> W(cmp);
+        ClosestHeap W(ClosestCompare{&dot_products_});
+        // vector<uint> W_vec;
         vector<uint> ep = {ep_};
         // Finding Entry Points till the layer in which the item appears is reached.
         for(uint layer = max_layer_; layer > hnsw_graph_[item_id].max_layer; --layer){
             // Search for neighbors in the current layer
-            W = search_layer(query, ep, 1, layer);
+            W = search_layer_closest(query, ep, 1, layer);
             // Get closest point to query item_id.
-            ep = {get_closest_point(query, W)};
+            ep = {get_closest_point(W)};
+
+            // W = decltype(W)(cmp, std::move(W_vec));
+
             
         }
         for(int layer = std::min(max_layer_, hnsw_graph_[item_id].max_layer); layer >=0; --layer){
-            W = search_layer(query, ep, efConstruction_, layer);
+            W = search_layer_closest(query, ep, efConstruction_, layer);
             // Select M closest neighbors from W
+            // vector<uint> W_vec = W.extract_container();
+
             vector<uint> selected_neighbors = select_neighbors(query, W, M_, layer);
             // Update the graph with the new neighbors
             update_graph(item_id, selected_neighbors, layer);
             if(layer > 0 && !W.empty()){
 
-                ep = W; 
+                ep = W.get_container(); 
             }
         }
 
@@ -215,6 +266,29 @@ public:
         return worst_item_id;
     }
 
+
+    /**
+    * @brief Gives the farthest point's item_id from the max heap.
+    * @param W The max heap of candidate points.
+    * @return The item_id of the farthest point.
+    */
+    template <typename Heap>
+    uint get_farthest_point(Heap& W) {
+        return W.top();
+    }
+
+    /**
+    * @brief Gives the closest point's item_id from the min heap and deletes it.
+    * @param W The min heap of candidate points.
+    * @return The item_id of the closest point.
+    */
+    template <typename Heap>
+    uint get_closest_point(Heap& W) {
+        uint closest = W.top();
+        W.pop();
+        return closest;
+    }
+
     /**
      * @brief Selects neighbors based on the heuristic technique described in the HNSW paper. Basically minimize the distance between the neighbors and the query point while maximizing the distance between the neighbors themselves.
      * @param query The query vector.
@@ -226,19 +300,25 @@ public:
 
      * @return M elements selected from C based on the heuristic technique.
      */
-     vector<uint> select_neighbors(const Eigen::VectorXf& query, const vector<uint>& C, uint M, uint layer, bool extendCandidates = false, bool keepPrunedConnections = false){
-        vector<uint> W = C;
-        unordered_set<uint> W_set(W.begin(), W.end());
+     vector<uint> select_neighbors(const Eigen::VectorXf& query, const ClosestHeap& C, uint M, uint layer, bool extendCandidates = false, bool keepPrunedConnections = false){
+        ClosestHeap W = C;
+        const vector<uint>& C_vec = C.get_container();
+        unordered_set<uint> W_set(C_vec.begin(), C_vec.end());
         
         if(extendCandidates){
             // Extend the candidate list with neighbors of the candidates
-            for(const uint& candidate : C){
+            for(const uint& candidate : C_vec){
                 const Node& candidate_node = hnsw_graph_[candidate];
                 if(layer <= candidate_node.max_layer){ //Again is this just a sanity check?
                     
                     for(const uint& neighbor : candidate_node.neighbors[layer]){
                         if(W_set.find(neighbor) == W_set.end()){
-                            W.push_back(neighbor);
+                            // UPDATE: Abstracting this monstrosity is top priority now 
+                            if(dot_products_[neighbor] == 2.0f){
+                                dot_products_[neighbor] = query.dot(data_eigen_.row(neighbor).transpose()); 
+                                reset_dot_products_.push_back(neighbor);
+                            }
+                            W.push(neighbor);
                             W_set.insert(neighbor);
                         }
                     }
@@ -246,13 +326,13 @@ public:
                         
             }
         }
-        vector<uint> W_d;
+        ClosestHeap W_d(ClosestCompare{&dot_products_});
         vector<uint> selected_neighbors;
 
-        while(W.size()!=0 && selected_neighbors.size() < M){
+        while(!W.empty() && selected_neighbors.size() < M){
             
             // Find the closest point to the query in W
-            uint closest_point = get_closest_point(query, W);
+            uint closest_point = get_closest_point(W);
             float similarity_W = dot_products_[closest_point];
             bool add_to_selected = true;
             for(const uint& selected : selected_neighbors){
@@ -267,13 +347,13 @@ public:
                 selected_neighbors.push_back(closest_point);
             }
             else{
-                W_d.push_back(closest_point);
+                W_d.push(closest_point);
             }
         }
         if(keepPrunedConnections){
             // Add some of the pruned connections to the selected neighbors
-            while(selected_neighbors.size() < M && W_d.size() > 0){
-                uint closest_point = get_closest_point(query, W_d);
+            while(selected_neighbors.size() < M && !W_d.empty()){
+                uint closest_point = get_closest_point(W_d);
                 selected_neighbors.push_back(closest_point);
             }
         }
@@ -365,29 +445,47 @@ public:
      * @return Elements that are closest to the query point according to the similarity threshold.
      */
 
-     vector<uint> search_layer(const Eigen::VectorXf& query, const vector<uint> &ep, uint ef, uint layer){
+     FarthestHeap search_layer(const Eigen::VectorXf& query, const vector<uint> &ep, uint ef, uint layer){
         // UPDATE: If we go about a paralelized approach we need a visited_ vector for each mini HNSW or better yet for each mask, however if it is a serialized approach you only need one for the entire Index. 
 
-        vector<uint> Found_Neighbors;
-        vector<uint> Candidates;
+        // vector<uint> Found_Neighbors;
+        // vector<uint> Candidates;
+        // Turned Found_Neighbors and Candidates into Heaps for O(1) access to correspoding furthest and closest elements.
+
+        // auto min_cmp = [&](uint a, uint b) {
+        //     return dot_products_[a] < dot_products_[b];
+        // };
+        // auto max_cmp = [&](uint a, uint b) {
+        //     return dot_products_[a] > dot_products_[b];
+        // };
+        // std::priority_queue<uint, vector<uint>, decltype(max_cmp)> Found_Neighbors(max_cmp);
+        // std::priority_queue<uint, vector<uint>, decltype(min_cmp)> Candidates(min_cmp);
+
+        FarthestHeap Found_Neighbors(FarthestCompare{&dot_products_});
+        ClosestHeap Candidates(ClosestCompare{&dot_products_});
+
         for( uint enter_point : ep){
+
+            if(dot_products_[enter_point] == 2.0f){
+                dot_products_[enter_point] = query.dot(data_eigen_.row(enter_point).transpose()); 
+                reset_dot_products_.push_back(enter_point);
+            }
             if(!visited_[enter_point]){
                 visited_[enter_point] = true;
                 reset_visited_.push_back(enter_point);
 
-                Found_Neighbors.push_back(enter_point);
-                Candidates.push_back(enter_point);
+                Found_Neighbors.push(enter_point);
+                Candidates.push(enter_point);
             }
             
 
         }
         
-        // Candidates.push_back(ep);
-        // Found_Neighbors.push_back(ep);
+
         while(!Candidates.empty()){
             //UPDATE: This will create unnecessary delays, use a min-heap to get the closest candidate and the farthest neighbor in O(log n) time instead of O(n) time.
-            uint closest_candidate = get_closest_point(query, Candidates);
-            uint farthest_neighbor = get_farthest_point(query, Found_Neighbors);
+            uint closest_candidate = get_closest_point(Candidates);
+            uint farthest_neighbor = get_farthest_point(Found_Neighbors);
             if(dot_products_[closest_candidate] < dot_products_[farthest_neighbor]){
                 break;
             }
@@ -399,7 +497,7 @@ public:
                     if(!visited_[neighbor]){
                         visited_[neighbor] = true;
                         reset_visited_.push_back(neighbor);
-                        farthest_neighbor = get_farthest_point(query, Found_Neighbors);
+                        farthest_neighbor = get_farthest_point(Found_Neighbors);
 
 
                         // UPDATE: This part really comes up a lot would be really nice to abstract it into a class that does this
@@ -408,19 +506,20 @@ public:
                             reset_dot_products_.push_back(neighbor);
                         }
                         if(dot_products_[neighbor] > dot_products_[farthest_neighbor] || Found_Neighbors.size() < ef){
-                            Candidates.push_back(neighbor);
-                            Found_Neighbors.push_back(neighbor);
+                            Candidates.push(neighbor);
+                            Found_Neighbors.push(neighbor);
                             if(Found_Neighbors.size() > ef){
-                                uint worst_neighbor = get_farthest_point(query, Found_Neighbors);
+                                uint worst_neighbor = get_farthest_point(Found_Neighbors);
                                 // UPDATE: This loop really shows why this should be a max-heap
                                 // Remove the worst neighbor from Found_Neighbors
-                                for (size_t i = 0; i < Found_Neighbors.size(); ++i) {
-                                    if (Found_Neighbors[i] == worst_neighbor) {
-                                        Found_Neighbors[i] = Found_Neighbors.back();
-                                        Found_Neighbors.pop_back();
-                                        break;
-                                    }
-                                }
+                                // for (size_t i = 0; i < Found_Neighbors.size(); ++i) {
+                                //     if (Found_Neighbors[i] == worst_neighbor) {
+                                //         Found_Neighbors[i] = Found_Neighbors.back();
+                                //         Found_Neighbors.pop_back();
+                                //         break;
+                                //     }
+                                // }
+                                Found_Neighbors.pop();
                             }
                         }
                     }
@@ -432,34 +531,61 @@ public:
             visited_[id] = false;
         }
         reset_visited_.clear();
+        
+
+        
+
         return Found_Neighbors;
     }
 
 
+    //Wrapper functions
+    FarthestHeap search_layer_farthest(const Eigen::VectorXf& query, const vector<uint>& ep, uint ef, uint layer){
+        return search_layer(query, ep, ef, layer);
+    }
+
+    ClosestHeap search_layer_closest(const Eigen::VectorXf& query, const vector<uint>& ep, uint ef, uint layer){
+        FarthestHeap W = search_layer(query, ep, ef, layer);
+        return ClosestHeap( ClosestCompare{&dot_products_}, W.extract_container() );
+    }
+
+
+  
+
+
+
+
     vector<uint> search(const Eigen::VectorXf& query, uint K, uint ef){
-        vector<uint> Found_Neighbors;
+        // vector<uint> Found_Neighbors;
+        ClosestHeap Found_Neighbors(ClosestCompare{&dot_products_});
         vector<uint> ep = {ep_};
         for(uint layer = max_layer_; layer > 0; --layer){
-            Found_Neighbors = search_layer(query, ep, 1, layer);
-            ep = {get_closest_point(query, Found_Neighbors)};
+            Found_Neighbors = search_layer_closest(query, ep, 1, layer);
+            ep = {get_closest_point(Found_Neighbors)};
         }
-        Found_Neighbors = search_layer(query, ep, ef, 0);
-        std::sort( Found_Neighbors.begin(), Found_Neighbors.end(),
-            [&](uint a, uint b){
-                return dot_products_[a] > dot_products_[b];
-            }
-        );
+        Found_Neighbors = search_layer_closest(query, ep, ef, 0);
+        // std::sort( Found_Neighbors.begin(), Found_Neighbors.end(),
+        //     [&](uint a, uint b){
+        //         return dot_products_[a] > dot_products_[b];
+        //     }
+        // );
 
-        // Keep the K closest neighbors
-        if(Found_Neighbors.size() > K){
-            Found_Neighbors.resize(K);
+        // // Keep the K closest neighbors
+        // if(Found_Neighbors.size() > K){
+        //     Found_Neighbors.resize(K);
+        // }
+
+        vector<uint> results;
+
+        while(!Found_Neighbors.empty() && results.size() < K){
+            results.push_back(get_closest_point(Found_Neighbors));
         }
         //Reset the dot products for the next search
         for(const uint& id : reset_dot_products_){
             dot_products_[id] = 2.0f;
         }
         reset_dot_products_.clear();
-        return Found_Neighbors;
+        return results;
     }
 
 
