@@ -80,4 +80,5 @@ overnight.log
 run_overnight.sh
 FLINNG/flinng_test2.py
 FLINNG/flinng_search.py
+run_all_benchmarks.sh
 

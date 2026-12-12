@@ -3,6 +3,7 @@
 
 #include "headers.hpp"
 #include "HNSW.hpp"
+#include "SimilarityCache.hpp"
 #include <memory>
 
 class HNSWRunner {
@@ -11,6 +12,7 @@ public:
     Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic,
                   Eigen::RowMajor> data_eigen_;
 
+    SimilarityCache cache_;
     std::unique_ptr<HNSW> index_;
     // std::unique_ptr<BruteForce> brute_force_;
 
@@ -29,7 +31,8 @@ public:
         : data_eigen_(
             data_points.shape(0),
             data_points.shape(1)
-        )
+        ),
+        cache_(num_features, data_eigen_)
     {
         auto r = data_points.unchecked<2>();
 
@@ -42,6 +45,7 @@ public:
         index_ = std::make_unique<HNSW>(
             data_eigen_,
             num_features,
+            cache_,
             10.0,       // num_degrees
             M,
             efConstruction,
