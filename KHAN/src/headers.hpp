@@ -163,5 +163,45 @@ struct Candidate {
 };
 
 
+struct ClosestCompare {
+    SimilarityCache* cache;
+    const Eigen::VectorXf* query;
+
+    bool operator()(uint a, uint b) const {
+        return cache->get(*query, a) < cache->get(*query, b);
+    }
+};
+
+struct FarthestCompare {
+    SimilarityCache* cache;
+    const Eigen::VectorXf* query;
+
+    bool operator()(uint a, uint b) const {
+        return cache->get(*query, a) > cache->get(*query, b);
+    }
+};
+
+// Heaps for getting closest and furthest neighbors
+template <typename T, typename Container, typename Compare>
+class Heap : public std::priority_queue<T, Container, Compare> {
+public:
+    using std::priority_queue<T, Container, Compare>::priority_queue;
+
+    Container& get_container() {
+        return this->c;
+    }
+    const Container& get_container() const {
+        return this->c;
+    }
+
+    Container extract_container() {
+        return std::move(this->c);
+    }
+};
+
+using ClosestHeap = Heap<uint, vector<uint>, ClosestCompare>;
+using FarthestHeap = Heap<uint, vector<uint>, FarthestCompare>;
+
+
 
 #endif /* D06ED106_555D_4C4D_8C5F_06CF6C90B5F0 */

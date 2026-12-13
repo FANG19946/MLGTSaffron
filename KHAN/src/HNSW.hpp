@@ -2,6 +2,7 @@
 #define A7F3C921_5D84_4B6E_9A12_E8C4F07B3D56
 #include "ProgressBar.hpp"
 #include "SimilarityCache.hpp"
+#include "headers.hpp"
 /**
  * @brief Hierarchical Navigable Small World implementation.
  * 
@@ -12,45 +13,10 @@
 
 
 
-struct ClosestCompare {
-    SimilarityCache* cache;
-    const Eigen::VectorXf* query;
-
-    bool operator()(uint a, uint b) const {
-        return cache->get(*query, a) < cache->get(*query, b);
-    }
-};
-
-struct FarthestCompare {
-    SimilarityCache* cache;
-    const Eigen::VectorXf* query;
-
-    bool operator()(uint a, uint b) const {
-        return cache->get(*query, a) > cache->get(*query, b);
-    }
-};
 
 
-// Heaps for getting closest and furthest neighbors
-template <typename T, typename Container, typename Compare>
-class Heap : public std::priority_queue<T, Container, Compare> {
-public:
-    using std::priority_queue<T, Container, Compare>::priority_queue;
 
-    Container& get_container() {
-        return this->c;
-    }
-    const Container& get_container() const {
-        return this->c;
-    }
 
-    Container extract_container() {
-        return std::move(this->c);
-    }
-};
-
-using ClosestHeap = Heap<uint, vector<uint>, ClosestCompare>;
-using FarthestHeap = Heap<uint, vector<uint>, FarthestCompare>;
 
 
 
@@ -85,13 +51,15 @@ public:
     std::mt19937 rng_;
     std::uniform_real_distribution<double> dist_;
     vector<Node> hnsw_graph_;
+    vector<uint> local_to_global_;
 
     HNSW( const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, SimilarityCache &cache, double num_degrees = 10, uint M = 16, uint efConstruction = 200, uint ef = 50, double mL = 0.0 , uint ep = 0, int debug = 0):
         data_eigen_(data),
         dot_products_(cache),
         dimension_(data.cols()),
         num_degrees_(num_degrees),
-        num_features_(num_features),
+        // num_features_(num_features),
+        num_features_(0),
         debug_(debug),
         M_(M),
         M_max_(M ),
@@ -107,18 +75,18 @@ public:
         dist_(0.0, 1.0)
     {
         
-        hnsw_graph_.resize(num_features_);
-        visited_.assign(num_features_, false);
+        // hnsw_graph_.resize(num_features_);
+        // visited_.assign(num_features_, false);
 
         // Insert the points sequentially and build the hnsw_graph_
-        ProgressBar progress(num_features_);
+        // ProgressBar progress(num_features_);
 
-        for (uint i = 0; i < num_features_; ++i) {
-            insert(i);
-            progress.update(i + 1);
-        }
+        // for (uint i = 0; i < num_features_; ++i) {
+        //     insert(i);
+        //     progress.update(i + 1);
+        // }
 
-        std::cout << "\nHNSW indexing complete.\n";
+        // std::cout << "\nHNSW indexing complete.\n";
 
 
     }
@@ -131,7 +99,7 @@ public:
 
             hnsw_graph_[neighbor].neighbors[layer].push_back(item_id);
             if(hnsw_graph_[neighbor].neighbors[layer].size() > max_neighbors){
-                Eigen::VectorXf query = data_eigen_.row(neighbor).transpose();
+                Eigen::VectorXf query = data_eigen_.row(local_to_global_[neighbor]).transpose();
                 hnsw_graph_[neighbor].neighbors[layer] = select_neighbors_uncached( query, hnsw_graph_[neighbor].neighbors[layer], max_neighbors );
             }
         }
@@ -143,11 +111,17 @@ public:
     // UPDATE: The current implementation adds all the points in the dataset to the graph id wise but ideally it should be added one vector at a time. I am willing to let it be as it is right now.
     /**
      * @brief Inserts a point in the HNSW graph.
-     * @param item_id The ID of the item to insert.
+     * @param item_id The global item_ID of the item to insert.
      */
-    void insert(uint item_id){
+    void insert(uint global_item_id){
         double x = std::max(dist_(rng_), std::numeric_limits<double>::min());
-        Eigen::VectorXf query = data_eigen_.row(item_id).transpose();
+        Eigen::VectorXf query = data_eigen_.row(global_item_id).transpose();
+        // Global ID to local ID mapping.
+        hnsw_graph_.emplace_back();
+        visited_.push_back(false);
+        uint item_id = local_to_global_.size();
+        local_to_global_.push_back(global_item_id);
+        
         hnsw_graph_[item_id].max_layer = static_cast<uint>(-std::log(x) * mL_);
         
 
@@ -157,6 +131,7 @@ public:
         if (item_id == 0) {
             ep_ = item_id;
             max_layer_ = hnsw_graph_[item_id].max_layer;
+            num_features_++;
             return;
         }
 
@@ -191,7 +166,7 @@ public:
             max_layer_ = hnsw_graph_[item_id].max_layer;
             ep_ = item_id;
         }
-
+        num_features_++;
         //reset the dot products for the next search
         dot_products_.reset();
 
@@ -213,7 +188,7 @@ public:
 
         for (size_t i = 0; i < W.size(); ++i) {
             uint candidate_id = W[i];
-            float similarity = dot_products_.get(query, candidate_id);
+            float similarity = dot_products_.get(query, local_to_global_[candidate_id]);
 
             if (similarity > best_similarity) {
                 best_similarity = similarity;
@@ -240,7 +215,7 @@ public:
 
         for (size_t i = 0; i < W.size(); ++i) {
             uint candidate_id = W[i];
-            float similarity = dot_products_.get(query, candidate_id);
+            float similarity = dot_products_.get(query, local_to_global_[candidate_id]);
 
 
             if (similarity < worst_similarity) {
@@ -299,7 +274,7 @@ public:
                     
                     for(const uint& neighbor : candidate_node.neighbors[layer]){
                         if(W_set.find(neighbor) == W_set.end()){
-                            dot_products_.get(query, neighbor);
+                            dot_products_.get(query, local_to_global_[neighbor]);
                             W.push(neighbor);
                             W_set.insert(neighbor);
                         }
@@ -317,12 +292,12 @@ public:
             // Find the closest point to the query in W
             uint closest_point = get_closest_point(W);
             // float similarity_W = dot_products_[closest_point];
-            float similarity_W = dot_products_.get(query, closest_point);
+            float similarity_W = dot_products_.get(query, local_to_global_[closest_point]);
 
             bool add_to_selected = true;
             for(const uint& selected : selected_neighbors){
                 // useless dot products unique to hnsw (Question : can it happen that these cause us to become worse than bruteforce? maybe count all dot products taken ? This can be cached if we think about it but is it worth paying O(N^2) in terms of memory ?)
-                float similarity_selected_neighbors = data_eigen_.row(closest_point).dot(data_eigen_.row(selected));
+                float similarity_selected_neighbors = data_eigen_.row(local_to_global_[closest_point]).dot(data_eigen_.row(local_to_global_[selected]));
                 if(similarity_selected_neighbors > similarity_W){
                     add_to_selected = false;
                     break;
@@ -365,7 +340,7 @@ public:
             float best_similarity = -std::numeric_limits<float>::infinity();
 
             for (uint i = 0; i < W.size(); ++i) {
-                float sim = query.dot(data_eigen_.row(W[i]).transpose());
+                float sim = query.dot(data_eigen_.row(local_to_global_[W[i]]).transpose());
 
                 if (sim > best_similarity) {
                     best_similarity = sim;
@@ -381,8 +356,8 @@ public:
 
             for (const uint& selected : selected_neighbors) {
                 float similarity_selected =
-                    data_eigen_.row(closest_point).dot(
-                        data_eigen_.row(selected)
+                    data_eigen_.row(local_to_global_[closest_point]).dot(
+                        data_eigen_.row(local_to_global_[selected])
                     );
 
                 if (similarity_selected > best_similarity) {
@@ -404,7 +379,7 @@ public:
             float best_similarity = -std::numeric_limits<float>::infinity();
 
             for (uint i = 0; i < W_d.size(); ++i) {
-                float sim = query.dot(data_eigen_.row(W_d[i]).transpose());
+                float sim = query.dot(data_eigen_.row(local_to_global_[ W_d[i] ]).transpose());
 
                 if (sim > best_similarity) {
                     best_similarity = sim;
@@ -438,7 +413,7 @@ public:
         for( uint enter_point : ep){
 
 
-            dot_products_.get(query, enter_point);
+            dot_products_.get(query, local_to_global_[enter_point]);
             if(!visited_[enter_point]){
                 visited_[enter_point] = true;
                 reset_visited_.push_back(enter_point);
@@ -456,7 +431,7 @@ public:
             uint closest_candidate = get_closest_point(Candidates);
             uint farthest_neighbor = get_farthest_point(Found_Neighbors);
 
-            if(dot_products_.get(query, closest_candidate) < dot_products_.get(query, farthest_neighbor)){
+            if(dot_products_.get(query, local_to_global_[closest_candidate]) < dot_products_.get(query, local_to_global_[farthest_neighbor])){
                 break;
             }
             const Node& closest_candidate_node = hnsw_graph_[closest_candidate];
@@ -469,7 +444,7 @@ public:
                         reset_visited_.push_back(neighbor);
                         farthest_neighbor = get_farthest_point(Found_Neighbors);
 
-                        if(dot_products_.get(query, neighbor) > dot_products_.get(query, farthest_neighbor) || Found_Neighbors.size() < ef){
+                        if(dot_products_.get(query, local_to_global_[neighbor]) > dot_products_.get(query, local_to_global_[farthest_neighbor]) || Found_Neighbors.size() < ef){
                             Candidates.push(neighbor);
                             Found_Neighbors.push(neighbor);
                             if(Found_Neighbors.size() > ef){
@@ -524,7 +499,7 @@ public:
         vector<uint> results;
 
         while(!Found_Neighbors.empty() && results.size() < K){
-            results.push_back(get_closest_point(Found_Neighbors));
+            results.push_back(local_to_global_[get_closest_point(Found_Neighbors)]);
         }
 
         dot_products_.reset();
