@@ -40,4 +40,39 @@ public:
     
 
 };
+
+/**
+ * @brief A rebindable reference to a SimilarityCache.
+ *
+ * Allows switching between local and shared similarity caches
+ * without changing the HNSW implementation.
+ */
+class SimilarityCacheRef {
+private:
+    SimilarityCache* cache_;
+    vector<uint>& local_to_global_;
+
+public:
+    SimilarityCacheRef(SimilarityCache& cache, vector<uint>& local_to_global_)
+        : 
+        cache_(&cache),
+        local_to_global_(local_to_global_)
+        {}
+
+    void rebind(SimilarityCache& cache) {
+        cache_ = &cache;
+    }
+
+    float get(const Eigen::VectorXf& query, uint item_id) {
+        return cache_->get(query, local_to_global_[item_id]);
+    }
+    float getGlobal(const Eigen::VectorXf& query, uint item_id) {
+        return cache_->get(query, item_id);
+    }
+
+    void reset() {
+        cache_->reset();
+    }
+};
+
 #endif //A7F3C921_5D84_4B6E_9A12_E8C4F07B3D57

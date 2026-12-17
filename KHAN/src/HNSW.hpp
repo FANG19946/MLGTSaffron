@@ -1,5 +1,5 @@
-#ifndef A7F3C921_5D84_4B6E_9A12_E8C4F07B3D56
-#define A7F3C921_5D84_4B6E_9A12_E8C4F07B3D56
+#ifndef B91E6D42_8A37_4F10_A5C2_73D9E6B81420
+#define B91E6D42_8A37_4F10_A5C2_73D9E6B81420
 #include "ProgressBar.hpp"
 #include "SimilarityCache.hpp"
 #include "headers.hpp"
@@ -28,10 +28,11 @@ private:
         vector<vector<uint>> neighbors;
     };
     const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data_eigen_;
-    SimilarityCache &dot_products_;
+    vector<uint> local_to_global_;
 
 
 public:
+    SimilarityCacheRef dot_products_;
     uint dimension_;
     double num_degrees_;
     uint num_features_;
@@ -51,11 +52,10 @@ public:
     std::mt19937 rng_;
     std::uniform_real_distribution<double> dist_;
     vector<Node> hnsw_graph_;
-    vector<uint> local_to_global_;
 
     HNSW( const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, SimilarityCache &cache, double num_degrees = 10, uint M = 16, uint efConstruction = 200, uint ef = 50, double mL = 0.0 , uint ep = 0, int debug = 0):
         data_eigen_(data),
-        dot_products_(cache),
+        dot_products_(cache, local_to_global_),
         dimension_(data.cols()),
         num_degrees_(num_degrees),
         // num_features_(num_features),
@@ -188,7 +188,7 @@ public:
 
         for (size_t i = 0; i < W.size(); ++i) {
             uint candidate_id = W[i];
-            float similarity = dot_products_.get(query, local_to_global_[candidate_id]);
+            float similarity = dot_products_.get(query, candidate_id);
 
             if (similarity > best_similarity) {
                 best_similarity = similarity;
@@ -215,7 +215,7 @@ public:
 
         for (size_t i = 0; i < W.size(); ++i) {
             uint candidate_id = W[i];
-            float similarity = dot_products_.get(query, local_to_global_[candidate_id]);
+            float similarity = dot_products_.get(query, candidate_id);
 
 
             if (similarity < worst_similarity) {
@@ -274,7 +274,7 @@ public:
                     
                     for(const uint& neighbor : candidate_node.neighbors[layer]){
                         if(W_set.find(neighbor) == W_set.end()){
-                            dot_products_.get(query, local_to_global_[neighbor]);
+                            dot_products_.get(query, neighbor);
                             W.push(neighbor);
                             W_set.insert(neighbor);
                         }
@@ -292,7 +292,7 @@ public:
             // Find the closest point to the query in W
             uint closest_point = get_closest_point(W);
             // float similarity_W = dot_products_[closest_point];
-            float similarity_W = dot_products_.get(query, local_to_global_[closest_point]);
+            float similarity_W = dot_products_.get(query, closest_point);
 
             bool add_to_selected = true;
             for(const uint& selected : selected_neighbors){
@@ -340,7 +340,7 @@ public:
             float best_similarity = -std::numeric_limits<float>::infinity();
 
             for (uint i = 0; i < W.size(); ++i) {
-                float sim = query.dot(data_eigen_.row(local_to_global_[W[i]]).transpose());
+                float sim = query.dot(data_eigen_.row(local_to_global_[ W[i] ]).transpose());
 
                 if (sim > best_similarity) {
                     best_similarity = sim;
@@ -379,7 +379,7 @@ public:
             float best_similarity = -std::numeric_limits<float>::infinity();
 
             for (uint i = 0; i < W_d.size(); ++i) {
-                float sim = query.dot(data_eigen_.row(local_to_global_[ W_d[i] ]).transpose());
+                float sim = query.dot(data_eigen_.row( local_to_global_[W_d[i]] ).transpose());
 
                 if (sim > best_similarity) {
                     best_similarity = sim;
@@ -413,7 +413,7 @@ public:
         for( uint enter_point : ep){
 
 
-            dot_products_.get(query, local_to_global_[enter_point]);
+            dot_products_.get(query, enter_point);
             if(!visited_[enter_point]){
                 visited_[enter_point] = true;
                 reset_visited_.push_back(enter_point);
@@ -431,7 +431,7 @@ public:
             uint closest_candidate = get_closest_point(Candidates);
             uint farthest_neighbor = get_farthest_point(Found_Neighbors);
 
-            if(dot_products_.get(query, local_to_global_[closest_candidate]) < dot_products_.get(query, local_to_global_[farthest_neighbor])){
+            if(dot_products_.get(query, closest_candidate) < dot_products_.get(query, farthest_neighbor)){
                 break;
             }
             const Node& closest_candidate_node = hnsw_graph_[closest_candidate];
@@ -444,7 +444,7 @@ public:
                         reset_visited_.push_back(neighbor);
                         farthest_neighbor = get_farthest_point(Found_Neighbors);
 
-                        if(dot_products_.get(query, local_to_global_[neighbor]) > dot_products_.get(query, local_to_global_[farthest_neighbor]) || Found_Neighbors.size() < ef){
+                        if(dot_products_.get(query, neighbor) > dot_products_.get(query, farthest_neighbor) || Found_Neighbors.size() < ef){
                             Candidates.push(neighbor);
                             Found_Neighbors.push(neighbor);
                             if(Found_Neighbors.size() > ef){
@@ -506,9 +506,230 @@ public:
         return results;
     }
 
+    void setup_search(const Eigen::VectorXf& query, GraphSearchState &state, float rho){
+
+        ClosestHeap Found_Neighbors(ClosestCompare{&dot_products_, &query});
+        vector<uint> ep = {ep_};
+        for(uint layer = max_layer_; layer > 0; --layer){
+            Found_Neighbors = search_layer_closest(query, ep, 1, layer);
+            ep = {get_closest_point(Found_Neighbors)};
+        }
+        uint point = ep.front();
+        state.candidates.push(point);
+        state.local_neighbors.push(point);
+        state.greedy_neighbors.push(point);
+        if( !state.global_seen[local_to_global_[point]] && dot_products_.get(query, point) >= rho || state.global_neighbors.empty()) {
+            state.global_neighbors.push(local_to_global_[point]);
+            state.global_seen[local_to_global_[point]] = true;
+            state.global_seen_reset.push_back(local_to_global_[point]);
+        }
+
+        visited_[point] = true;
+        reset_visited_.push_back(point);
+
+    }
+
+
+    void rebind_cache(SimilarityCache& cache) {
+        dot_products_.rebind(cache);
+    }
+
+    void update_heap(GraphSearchState &state, float g, uint point, const Eigen::VectorXf& query){
+        uint capacity = ceil(g * state.local_neighbors.size());
+        if(state.greedy_neighbors.size() < capacity) state.greedy_neighbors.push(point);
+        else if(dot_products_.get(query, point) > dot_products_.get(query, state.greedy_neighbors.top())){
+            state.greedy_neighbors.pop();
+            state.greedy_neighbors.push(point);
+        }
+    }
+
+    void search_step(const Eigen::VectorXf& query, queue<GraphSearchState> &graph_queue, FarthestHeap &global_neighbors, float rho, float g){
+        GraphSearchState state = std::move(graph_queue.front());
+        graph_queue.pop();
+        if(state.candidates.empty()){
+            for(auto x : reset_visited_) visited_[x] = false;
+            reset_visited_.clear();
+            return;
+        } 
+
+        uint closest_candidate = get_closest_point(state.candidates);
+        uint farthest_neighbor = get_farthest_point(state.local_neighbors);
+
+        float farthest_neighbor_sim = dot_products_.get(query, farthest_neighbor), closest_candidate_sim = dot_products_.get(query, closest_candidate);
+        bool cannot_improve = closest_candidate_sim < farthest_neighbor_sim, outside_range = farthest_neighbor_sim < rho;
+
+
+
+        if(cannot_improve && outside_range ) {
+            for(auto x : reset_visited_) visited_[x] = false;
+            reset_visited_.clear();
+            return;
+        }
+        
+        const Node& closest_candidate_node = hnsw_graph_[closest_candidate];
+
+                
+        for(const uint& neighbor : closest_candidate_node.neighbors[0]){
+
+            if(!visited_[neighbor]){
+                visited_[neighbor] = true;
+                reset_visited_.push_back(neighbor);
+                farthest_neighbor = get_farthest_point(state.local_neighbors);
+                uint greedy_farthest_neighbor = state.greedy_neighbors.top();
+                uint global_farthest_neighbor = global_neighbors.top();
+
+                // UPDATE: Abstract this to a function
+                float neighbor_sim = dot_products_.get(query, neighbor);
+                float farthest_neighbor_sim = dot_products_.get(query, farthest_neighbor);
+                float greedy_farthest_sim = dot_products_.get(query, greedy_farthest_neighbor);
+                float global_farthest_sim = dot_products_.getGlobal(query, global_farthest_neighbor);
+
+                bool improves_local = neighbor_sim > farthest_neighbor_sim;
+                bool improves_greedy = neighbor_sim > greedy_farthest_sim;
+                bool improves_global = neighbor_sim > global_farthest_sim;
+                bool within_range = neighbor_sim >= rho;
+                bool local_has_space = state.local_neighbors.size() < state.ef;
+
+                bool competitive = improves_local &&
+                (improves_greedy || improves_global);
+
+                bool admit = competitive || local_has_space || within_range;
+
+                if(admit){
+                    state.candidates.push(neighbor);
+                    state.local_neighbors.push(neighbor);
+                    
+                    if(dot_products_.get(query, neighbor) > dot_products_.getGlobal(query, global_farthest_neighbor) || dot_products_.get(query, neighbor) >= rho)
+                        if(!state.global_seen[local_to_global_[neighbor]]){
+                            global_neighbors.push(local_to_global_[neighbor]);
+                            state.global_seen[local_to_global_[neighbor]] = true;
+                            state.global_seen_reset.push_back(local_to_global_[neighbor]);
+                        }
+                    
+                    if(state.local_neighbors.size() > state.ef  ){
+                        // uint worst_neighbor = get_farthest_point(Found_Neighbors);
+                        farthest_neighbor = get_farthest_point(state.local_neighbors);
+                        if(dot_products_.get(query, farthest_neighbor) < rho)
+                        state.local_neighbors.pop();
+                    }
+
+                    if (global_neighbors.size() > state.ef) {
+                        uint worst = get_farthest_point(global_neighbors);
+
+                        if (dot_products_.getGlobal(query, worst) < rho){
+                            global_neighbors.pop();
+                            // state.global_seen[worst] = false;
+                        }
+                    }
+                    update_heap(state, g, neighbor, query);
+
+                }
+            }
+        }
+        
+        graph_queue.push(std::move(state));
+
+
+
+    }
+
+
+     FarthestHeap search_range_layer(const Eigen::VectorXf& query, const vector<uint> &ep, uint ef, uint layer, float rho){
+        // UPDATE: If we go about a paralelized approach we need a visited_ vector for each mini HNSW or better yet for each mask, however if it is a serialized approach you only need one for the entire Index. 
+
+        FarthestHeap Found_Neighbors(FarthestCompare{&dot_products_, &query});
+        ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
+        for( uint enter_point : ep){
+
+
+            dot_products_.get(query, enter_point);
+            if(!visited_[enter_point]){
+                visited_[enter_point] = true;
+                reset_visited_.push_back(enter_point);
+
+                Found_Neighbors.push(enter_point);
+                Candidates.push(enter_point);
+            }
+            
+
+        }
+        
+
+        while(!Candidates.empty()){
+
+            uint closest_candidate = get_closest_point(Candidates);
+            uint farthest_neighbor = get_farthest_point(Found_Neighbors);
+
+            if(dot_products_.get(query, closest_candidate) < dot_products_.get(query, farthest_neighbor) && dot_products_.get(query, farthest_neighbor) < rho){
+                break;
+            }
+            const Node& closest_candidate_node = hnsw_graph_[closest_candidate];
+            if(layer <= closest_candidate_node.max_layer){ //What is this line? is this just like a sanity check?
+                
+                for(const uint& neighbor : closest_candidate_node.neighbors[layer]){
+
+                    if(!visited_[neighbor]){
+                        visited_[neighbor] = true;
+                        reset_visited_.push_back(neighbor);
+                        farthest_neighbor = get_farthest_point(Found_Neighbors);
+
+                        if(dot_products_.get(query, neighbor) > dot_products_.get(query, farthest_neighbor) || Found_Neighbors.size() < ef || dot_products_.get(query, neighbor) >= rho){
+                            Candidates.push(neighbor);
+                            Found_Neighbors.push(neighbor);
+                            if(Found_Neighbors.size() > ef  ){
+                                // uint worst_neighbor = get_farthest_point(Found_Neighbors);
+                                farthest_neighbor = get_farthest_point(Found_Neighbors);
+                               
+                                if(dot_products_.get(query, farthest_neighbor) < rho)
+                                Found_Neighbors.pop();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        //UPDATE: This visited business be abstracted into a single function.
+        for(const uint& id : reset_visited_){
+            visited_[id] = false;
+        }
+        reset_visited_.clear();
+
+        while (!Found_Neighbors.empty() && Found_Neighbors.top() < rho)
+        {
+            Found_Neighbors.pop();
+        }
+        
+
+        
+
+        return Found_Neighbors;
+    }
+
+    
+
 
 
 };
 
+inline GraphSearchState::GraphSearchState(
+    HNSW* graph,
+    FarthestHeap& global_neighbors,
+    vector<bool>& global_seen,
+    const Eigen::VectorXf& query,
+    uint ef,
+    uint max_ef,
+    vector<uint>& global_seen_reset
+)
+    : graph(graph),
+      candidates(ClosestCompare{&graph->dot_products_, &query}),
+      local_neighbors(FarthestCompare{&graph->dot_products_, &query}),
+      greedy_neighbors(FarthestCompare{&graph->dot_products_, &query}),
+      global_neighbors(global_neighbors),
+      global_seen(global_seen),
+      global_seen_reset(global_seen_reset),
+      ef(ef),
+      max_ef(max_ef)
+{}
 
-#endif // A7F3C921_5D84_4B6E_9A12_E8C4F07B3D56
+
+#endif // B91E6D42_8A37_4F10_A5C2_73D9E6B81420

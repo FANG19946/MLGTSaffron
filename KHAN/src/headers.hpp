@@ -7,6 +7,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 #include <pybind11/eigen.h>
+// #include "SimilarityCache.hpp"
 
 typedef unsigned int uint;
 
@@ -23,7 +24,7 @@ using std::vector, std::array, std::pair;
 using std::set, std::map, std::queue, std::unordered_map, std::unordered_set;
 using std::cout, std::endl;
 using std::optional, std::nullopt;
-
+#include "SimilarityCache.hpp"
 /**
  * @brief Efficiently scores a query against a set of identified items using Eigen.
  * 
@@ -164,7 +165,7 @@ struct Candidate {
 
 
 struct ClosestCompare {
-    SimilarityCache* cache;
+    SimilarityCacheRef* cache;
     const Eigen::VectorXf* query;
 
     bool operator()(uint a, uint b) const {
@@ -173,7 +174,7 @@ struct ClosestCompare {
 };
 
 struct FarthestCompare {
-    SimilarityCache* cache;
+    SimilarityCacheRef* cache;
     const Eigen::VectorXf* query;
 
     bool operator()(uint a, uint b) const {
@@ -202,6 +203,38 @@ public:
 using ClosestHeap = Heap<uint, vector<uint>, ClosestCompare>;
 using FarthestHeap = Heap<uint, vector<uint>, FarthestCompare>;
 
+class HNSW;
+struct GraphSearchState {
+    HNSW* graph;
 
+    ClosestHeap candidates;
+    FarthestHeap local_neighbors;
+    FarthestHeap greedy_neighbors;
+    FarthestHeap &global_neighbors;
+    vector<bool> &global_seen;
+    vector<uint> &global_seen_reset;
+
+    uint ef;
+    uint max_ef;
+    GraphSearchState(
+        HNSW* graph,
+        FarthestHeap& global_neighbors,
+        vector<bool>& global_seen,
+        const Eigen::VectorXf& query,
+        uint ef,
+        uint max_ef,
+        vector<uint> &global_seen_reset
+    );
+        // : graph(graph),
+        // candidates(ClosestCompare{&graph->dot_products_, &query}),
+        // local_neighbors(FarthestCompare{&graph->dot_products_, &query}),
+        // greedy_neighbors(FarthestCompare{&graph->dot_products_, &query}),
+        // global_neighbors(global_neighbors),
+        // global_seen(global_seen),
+        // ef(ef),
+        // max_ef(max_ef),
+        // global_seen_reset(global_seen_reset)
+    // {}
+};
 
 #endif /* D06ED106_555D_4C4D_8C5F_06CF6C90B5F0 */

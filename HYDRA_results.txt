@@ -1,0 +1,44 @@
+--- Results for HYDRA on IMAGENET ---
+Indexing Time: 0.118741 seconds
+Number of Masks Used: 21
+Number of Items in Dataset: 1000
+Number of Queries Tested: 5
+Number of Degrees: 10.0
+Avg HYDRA Search: 0.000062 seconds
+Avg Naive Search: 0.000109 seconds
+Avg Precision: 1.0000
+Avg Recall: 1.0000
+
+--- Results for HYDRA on IMAGENET ---
+Indexing Time: 43.967295 seconds
+Number of Masks Used: 60
+Number of Items in Dataset: 100000
+Number of Queries Tested: 5
+Number of Degrees: 10.0
+Avg HYDRA Search: 0.005362 seconds
+Avg Naive Search: 0.023863 seconds
+Avg Precision: 1.0000
+Avg Recall: 1.0000
+
+--- Results for HYDRA on IMAGENET ---
+Indexing Time: 44.065995 seconds
+Number of Masks Used: 60
+Number of Items in Dataset: 100000
+Number of Queries Tested: 1000
+Number of Degrees: 10.0
+Avg HYDRA Search: 0.94 ms
+Avg Naive Search: 18.92 ms
+Avg Precision: 0.7805
+Avg Recall: 0.7838
+
+--- Results for HYDRA on IMAGENET ---
+Indexing Time: 1082.808727 seconds
+Number of Masks Used: 103
+Number of Items in Dataset: 1281151
+Number of Queries Tested: 1000
+Number of Degrees: 10.0
+Avg HYDRA Search: 20.89 ms
+Avg Naive Search: 226.52 ms
+Avg Precision: 0.8539
+Avg Recall: 0.8509
+

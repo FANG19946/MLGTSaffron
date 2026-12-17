@@ -2,7 +2,7 @@
 #define HNSW_RUNNER_HPP
 
 #include "headers.hpp"
-#include "HNSW.hpp"
+#include "StandardHNSW.hpp"
 #include "SimilarityCache.hpp"
 #include <memory>
 
