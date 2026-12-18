@@ -225,16 +225,7 @@ struct GraphSearchState {
         uint max_ef,
         vector<uint> &global_seen_reset
     );
-        // : graph(graph),
-        // candidates(ClosestCompare{&graph->dot_products_, &query}),
-        // local_neighbors(FarthestCompare{&graph->dot_products_, &query}),
-        // greedy_neighbors(FarthestCompare{&graph->dot_products_, &query}),
-        // global_neighbors(global_neighbors),
-        // global_seen(global_seen),
-        // ef(ef),
-        // max_ef(max_ef),
-        // global_seen_reset(global_seen_reset)
-    // {}
+
 };
 
 #endif /* D06ED106_555D_4C4D_8C5F_06CF6C90B5F0 */

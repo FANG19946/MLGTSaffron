@@ -23,10 +23,10 @@ class BruteForceHashSearch{
 
     BruteForceHashSearch( uint threshold, uint num_features, uint dimension, uint num_hashes, uint hash_bits, int debug, vector<vector<bool>> all_hashes,const vector<vector<uint64_t>> &packed_hashes)
     : 
-      num_features_(num_features),
       shared_hasher_(dimension, num_hashes, hash_bits, threshold, debug),
-      num_hashes_(num_hashes),
       threshold_(num_hashes - threshold),
+      num_hashes_(num_hashes),
+      num_features_(num_features),
     //   GlobalIndex_(num_features_, num_hashes_, num_hashes_, threshold_),
       all_hashes_(all_hashes),
       packed_hashes_(std::move(packed_hashes))

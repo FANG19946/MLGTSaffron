@@ -62,7 +62,13 @@ public:
      * @param threshold The number of matching hashes required for a query match.
      */
     OrionIndex(uint num_features, uint num_masks, uint num_hashes, uint threshold) 
-        : num_features_(num_features), num_masks_(num_masks), num_hashes_(num_hashes), threshold_(threshold),  num_shards_(32), visited_(num_features_, 0) {
+        :   
+            num_hashes_(num_hashes),
+            threshold_(threshold), 
+            num_masks_(num_masks),
+            num_shards_(32), 
+            num_features_(num_features),
+            visited_(num_features_, 0) {
         hash_buckets_.resize(num_masks_);
         
     }

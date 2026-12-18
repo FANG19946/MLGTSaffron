@@ -65,6 +65,7 @@ heaptrack_report.txt
 KHAN_results.txt
 FLINNG/FLINNG_results.txt
 *.zst
+HYDRA_results.txt
 
 # some files i created to debug
 output.txt

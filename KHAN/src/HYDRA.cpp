@@ -30,7 +30,10 @@ PYBIND11_MODULE(HYDRA, m) {
             double,
             double,
             int,
-            bool>(),
+            bool,
+            float,
+            uint,
+            uint>(),
             py::arg("data_points"),
             py::arg("num_neighbors"),
             py::arg("num_features"),
@@ -39,7 +42,10 @@ PYBIND11_MODULE(HYDRA, m) {
             py::arg("num_degrees") = 10,
             py::arg("cover_fraction") = 0.99,
             py::arg("debug") = 0,
-            py::arg("normalize") = true)
+            py::arg("normalize") = true,
+            py::arg("g") = 0.2,
+            py::arg("epsilon") = 0,
+            py::arg("ef") = 10)
 
         .def_readonly("threshold_", &HYDRA::threshold_)
         .def_readonly("all_hashes_", &HYDRA::all_hashes_)
@@ -50,41 +56,5 @@ PYBIND11_MODULE(HYDRA, m) {
         .def("bruteSearch", &HYDRA::bruteSearch, py::arg("query"))
         .def("__call__", &HYDRA::operator(), py::arg("query"));
 
-    // Brute Force Search baseline
-    // py::class_<BruteForceHashSearch>(
-    //     m,
-    //     "BruteForceHashSearch",
-    //     "Brute-force hash search baseline.")
-
-    //     .def(py::init<
-    //         uint,
-    //         uint,
-    //         uint,
-    //         uint,
-    //         uint,
-    //         int,
-    //         std::vector<std::vector<bool>>,
-    //         std::vector<std::vector<uint64_t>>&
-    //     >(),
-    //         py::arg("threshold"),
-    //         py::arg("num_features"),
-    //         py::arg("dimension"),
-    //         py::arg("num_hashes"),
-    //         py::arg("hash_bits"),
-    //         py::arg("debug") = 0,
-    //         py::arg("all_hashes"),
-    //         py::arg("packed_hashes"))
-
-    //     .def(
-    //         "bruteSearch",
-    //         py::overload_cast<py::array_t<float>>(
-    //             &BruteForceHashSearch::bruteSearch),
-    //         py::arg("query"))
-
-    //     .def(
-    //         "bruteSearch",
-    //         py::overload_cast<py::array_t<float>, uint>(
-    //             &BruteForceHashSearch::bruteSearch),
-    //         py::arg("query"),
-    //         py::arg("excess"));
+    
 }

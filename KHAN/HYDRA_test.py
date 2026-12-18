@@ -1,5 +1,7 @@
 
 #!/usr/bin/env python3
+import warnings
+warnings.filterwarnings("ignore", message="The value of the smallest subnormal")
 import os
 import sys
 import time
@@ -120,6 +122,9 @@ def test_HYDRA(
     num_degrees: float = 10,
     hash_bits: int = 1,
     verbose: int = 0,
+    g: float = 0.2,
+    epsilon: int = 0,
+    ef: int = 10,
 ) -> Tuple[float, float, float, float, float, float, float, float, float, float, float, float, float]:
 
     idx_start = time.time()
@@ -134,6 +139,9 @@ def test_HYDRA(
             num_degrees=num_degrees,
             cover_fraction=0.99,
             debug=verbose,
+            g=g,
+            epsilon=epsilon,
+            ef=ef 
         )
     else:
         raise ValueError(f"Unknown algorithm: {algo_name}")
@@ -223,6 +231,9 @@ def test_HYDRA(
     avg_naive_time = avg_naive_time * 1000
     avg_precision = total_precision / num_queries
     avg_recall = total_recall / num_queries
+
+    avg_precision = avg_precision * 100
+    avg_recall = avg_recall * 100
 
     num_masks_ = HYDRA_index.num_masks_
 
@@ -345,6 +356,25 @@ if __name__ == "__main__":
         default=0,
         help="Verbosity level"
     )
+    parser.add_argument(
+        "--g",
+        type=float,
+        default=0.2,
+        help="Coordinated search parameter g"
+    )
+
+    parser.add_argument(
+        "--epsilon",
+        type=int,
+        default=0,
+        help="Mask size epsilon"
+    )
+    parser.add_argument(
+        "--ef",
+        type=int,
+        default=10,
+        help="efSearch parameter"
+    )
 
     args = parser.parse_args()
 
@@ -396,7 +426,10 @@ if __name__ == "__main__":
                         nh,
                         num_degrees,
                         hb,
-                        args.verbose
+                        args.verbose,
+                        g=args.g,
+                        epsilon=args.epsilon,
+                        ef=args.ef
                     )
 
                     (
@@ -432,6 +465,6 @@ if __name__ == "__main__":
                         log(f"Number of Degrees: {num_degrees:.1f}")
                         log(f"Avg HYDRA Search: {avg_HYDRA_time:.2f} ms")
                         log(f"Avg Naive Search: {avg_naive_time:.2f} ms")
-                        log(f"Avg Precision: {avg_precision:.4f}")
-                        log(f"Avg Recall: {avg_recall:.4f}")
+                        log(f"Avg Precision: {avg_precision:.0f}")
+                        log(f"Avg Recall: {avg_recall:.0f}")
                         log("")

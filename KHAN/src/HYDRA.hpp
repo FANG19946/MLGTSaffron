@@ -18,9 +18,9 @@
 #include "MultiHNSWIndex.hpp"
 
 /**
- * @brief K-Hypercube Hash Approximate Neighbor implementation.
+ * @brief Hierarchical Yielding Distributed Retrieval Architecture implementation.
  * 
- * Uses binary LSH hashes combined with Random Masks and an Inverted Index.
+ * Uses binary LSH hashes combined with Random Masks and an Inverted Index and in bucket HNSW graphs instead of posting lists.
  */
 class HYDRA  {
 public:
@@ -42,14 +42,17 @@ public:
     vector<vector<bool>> all_hashes_;
     vector<vector<uint64_t>> packed_hashes_;
     uint num_packed_hashes_;
+    uint epsilon_;
+    float g_;
+    uint ef_;
 
 
 public:
     /**
-     * @brief Initializes the KHAN index.
+     * @brief Initializes the HYDRA index.
      */
     
-
+    // UPDATE: Add epsilon init here 
     HYDRA(
         pybind11::array_t<float> data_points_arr,
         uint num_neighbors,
@@ -59,17 +62,23 @@ public:
         double num_degrees = 10,
         double cover_fraction = 0.99,
         int debug = 0,
-        bool normalize = true
+        bool normalize = true,
+        float g = 0.2,
+        uint epsilon = 0,
+        uint ef = 10
     ) :
         num_hashes_(num_hashes),
         hash_bits_(hash_bits),
-        num_degrees_(num_degrees),
-        cover_fraction_(cover_fraction),
         dimension_(data_points_arr.shape(1)),
         normalize_(normalize),
+        num_degrees_(num_degrees),
+        cover_fraction_(cover_fraction),
         num_features_(num_features),
         debug_(debug),
-        all_hashes_(num_features_)
+        all_hashes_(num_features_),
+        epsilon_(epsilon), 
+        g_(g),
+        ef_(ef)
     {
 
 
@@ -77,6 +86,7 @@ public:
         // Set Mask Size
         assert(num_features_ > 0);
         uint L = ceil(log2(num_features));
+        L=L-epsilon_;
         if(C_mask_bits < 0){
             int x = -L;
             assert(C_mask_bits > x);
@@ -228,7 +238,7 @@ public:
         cout<<"Building MultiHNSWIndex"<<endl;
         
         
-        heliosIndex_.emplace( data_eigen_, num_features_, num_masks_, num_hashes_, threshold_);
+        heliosIndex_.emplace( data_eigen_, num_features_, num_masks_, num_hashes_, threshold_, g_);
 
         heliosIndex_->build(all_hashes_, sky_map_);
         // Index uses the mask matrix
@@ -285,7 +295,7 @@ public:
             
         // Probing Time
         auto t_probe_start = std::chrono::high_resolution_clock::now();
-        vector<uint> verified_neighbors = heliosIndex_->get_matches(query_hash, sky_map_, query, num_degrees_);
+        vector<uint> verified_neighbors = heliosIndex_->get_matches(query_hash, sky_map_, query, num_degrees_, ef_);
         auto t_probe_end = std::chrono::high_resolution_clock::now();
         double probing_time = std::chrono::duration<double>(t_probe_end - t_probe_start).count();
 

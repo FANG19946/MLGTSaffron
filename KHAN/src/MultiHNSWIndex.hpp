@@ -59,11 +59,8 @@ public:
     const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data_eigen_;
     vector<bool> global_seen;
     vector<uint> global_seen_reset_;
+    float g_;
 
-    /**
-     * @brief Empty constructor for MultiHNSWIndex.
-     */
-    // MultiHNSWIndex() :  num_hashes_(0), threshold_(0), num_masks_(0), num_shards_(32) {}
     
     /**
      * @brief Construct a new MultiHNSWIndex with specified parameters.
@@ -71,18 +68,20 @@ public:
      * @param num_hashes The number of hashes (LSH functions) per item.
      * @param threshold The number of matching hashes required for a query match.
      */
-    MultiHNSWIndex(const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, uint num_masks, uint num_hashes, uint threshold) 
+    MultiHNSWIndex(const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, uint num_masks, uint num_hashes, uint threshold, float g = 0.2) 
         : 
-        num_features_(num_features),
-        num_masks_(num_masks),
         num_hashes_(num_hashes),
         threshold_(threshold),
-        num_shards_(32),
+        num_masks_(num_masks),
+        // num_shards_(32),
+        num_features_(num_features),
         visited_(num_features_, 0),
         cache_(num_features, data),
         global_ids_(num_features),
         global_cache_ref_(cache_, global_ids_),
-        data_eigen_(data)
+        data_eigen_(data),
+        g_(g)
+        
     {
         std::iota(global_ids_.begin(), global_ids_.end(), 0);
         hash_buckets_.resize(num_masks_);
@@ -107,97 +106,7 @@ public:
     }
 
 
-    // UPDATE: This seems to be a remnant from previous versions of the code. Delete it if not required
-    /**
-     * @brief Builds the inverted index from given item hashes.
-     *  
-     * @param all_hashes A 2D vector where all_hashes[i] contains the hashes for item i.
-     * @param item_indices A 2D vector where item_indices[pool_id] contains the global ids of the items in that pool
-     */
-    // void build( vector<vector<uint>>& all_hashes, const vector<vector<uint>>& item_indices) {
-    //     if (all_hashes.empty() || item_indices.empty()) return;
-        
-    //     num_hashes_ = all_hashes[0].size();
-    //     num_masks_ = item_indices.size();
-        
-    //     hash_buckets_.clear();
-    //     hash_buckets_.resize(num_masks_);
-    //     doc_index_.clear();
-
-    //     uint num_features = all_hashes.size();
-    //     uint L =  ceil(log2(num_features));
-
-    //     uint64_t total_postings = POOLS_PER_ITEM * all_hashes.size() * num_hashes_ * L * 2;
-    //     uint64_t postings_per_shard = ((total_postings + num_shards_ - 1) / num_shards_) * 103 / 100;
-    //     doc_index_.resize(num_shards_);
-    //     for(uint shard = 0; shard < num_shards_; shard++){
-    //         doc_index_[shard].reserve(postings_per_shard);
-    //     }
-
-    //     struct Entry {
-    //         uint32_t key;
-    //         uint32_t item_id;
-    //     };
-
-    //     ProgressBar progress(num_masks_);
-    //     std::atomic<uint64_t> completed_pools{0};
-    //     #pragma omp parallel for num_threads(num_shards_)
-    //     for(uint shard = 0; shard < num_shards_; shard++){
-    //         for(uint pool_id = shard; pool_id < num_masks_;  pool_id += num_shards_ ){
-                
-    //             std::vector<Entry> entries;
-    //             entries.reserve(39000000);
-    //             for(uint item : item_indices[pool_id]){
-                    
-    //                 for(uint h = 0;  h < num_hashes_; h++){
-    //                     Entry x;
-    //                     uint h_val = all_hashes[item][h];
-    //                     uint key = getPoolHashKey(h, h_val);
-    //                     x.key = key;
-    //                     x.item_id = item;
-    //                     entries.push_back(x);
-
-    //                 }
-
-                    
-
-    //             }
-
-
-    //             // sort entries by hash_val and then among same hash_vals by key
-    //             __gnu_parallel::sort( entries.begin(), entries.end(),
-    //                 [](const Entry& a, const Entry& b) {
-    //                     return a.key < b.key;
-    //                 });
-
-                
-    //             for(int i = (int)entries.size() - 1 ; i >= 0; ){
-    //                 uint key = entries[i].key;
-    //                 uint start_index = doc_index_[shard].size();
-    //                 uint item_count = 1;
-    //                 PostingRange info;
-    //                 info.start_index = start_index;
-    //                 doc_index_[shard].push_back(entries[i].item_id);
-    //                 i--;
-    //                 while(i >= 0 && key == entries[i].key){
-    //                     item_count++;
-    //                     doc_index_[shard].push_back(entries[i].item_id);
-    //                     i--;
-                        
-    //                 }
-                
-
-    //                 info.item_count = item_count;
-    //                 hash_buckets_[pool_id].postings[key] = info;
-
-    //             }
-    //             uint64_t done = completed_pools.fetch_add(1) + 1;
-    //             progress.update(done);
-
-    //         }
-        
-    //     }
-    // }
+    
 
     /**
      * @brief Builds the inverted index of mini HNSW graphs from given item binary hashes and masks.
@@ -209,19 +118,13 @@ public:
 
         hash_buckets_.clear();
         hash_buckets_.resize(num_masks_);
-        // doc_index_.clear();
+
 
 
         uint num_features = all_hashes.size();
         mask_size_ = sky_map.mask_size_;
-        uint64_t total_postings =  all_hashes.size() * num_masks_ ;
-        
-        // uint64_t postings_per_shard = ((total_postings + num_shards_ - 1) / num_shards_) * 103 / 100;
-        // doc_index_.resize(num_shards_);
-        // for(uint shard = 0; shard < num_shards_; shard++){
-        //     doc_index_[shard].reserve(postings_per_shard);
-        // }
 
+        
         // Generate Mask Hashes
         vector<vector<uint>> mask_hashes;
         mask_hashes.resize(num_masks_, vector<uint>(num_features));
@@ -247,18 +150,18 @@ public:
             uint32_t item_id;
         };
 
-        // progress(num_masks_);
+
         completed_masks = 0;
         cout << "Building Inverted Index for Each Mask" << endl;
-
-        #pragma omp parallel for num_threads(10) schedule(dynamic)
+        // UPDATE: Create local caches once per loop and then use them instead of creating one cache per iteration
+        #pragma omp parallel for
         for (uint mask_id = 0; mask_id < num_masks_; mask_id++) {
             
             std:: vector<Entry> entries;
-            double expected = static_cast<double>(num_features) / (1ull << sky_map.mask_size_);
-            uint approx_entries_len = std::max(1u, static_cast<uint>(std::ceil(expected)));
+            // double expected = static_cast<double>(num_features) / (1ull << sky_map.mask_size_);
 
-            // entries.reserve(10 * approx_entries_len);
+
+
             entries.reserve(num_features);
             for(uint item_id = 0; item_id < num_features; item_id++){
                 
@@ -280,12 +183,7 @@ public:
             SimilarityCache local_cache(num_features, data_eigen_);
 
             for(int i = (int)entries.size() - 1 ; i >= 0; ){
-                uint key = entries[i].key;
-                // uint start_index = doc_index_[shard].size();
-                // uint item_count = 1;
-                // PostingRange info;
-
-                
+                uint key = entries[i].key;    
 
                 MiniGraph mini_hnsw;
                 mini_hnsw.graph = std::make_unique<HNSW>(
@@ -300,13 +198,11 @@ public:
                     0,          // ep
                     0           // debug
                 );
-                // info.start_index = start_index;
-                // doc_index_[shard].push_back(entries[i].item_id);
+
                 mini_hnsw.graph->insert(entries[i].item_id);
                 i--;
                 while(i >= 0 && key == entries[i].key){
-                    // item_count++;
-                    // doc_index_[shard].push_back(entries[i].item_id);
+
                     mini_hnsw.graph->insert(entries[i].item_id);
                     i--;
                     
@@ -316,7 +212,7 @@ public:
                 mini_hnsw.graph->rebind_cache(cache_);
             
 
-                // info.item_count = item_count;
+
                 hash_buckets_[mask_id].postings[key] = std::move(mini_hnsw);
 
             }
@@ -337,12 +233,9 @@ public:
      * @return set<uint> That contains item_ids of the possible candidate items.
      */
 
-    vector<uint> get_matches(const vector<bool> &query_hash, const MaskMatrix &sky_map, const Eigen::VectorXf& query, double theta, uint ef = 30, uint max_ef = 30, float g = 0.3 ){
+    vector<uint> get_matches(const vector<bool> &query_hash, const MaskMatrix &sky_map, const Eigen::VectorXf& query, double theta, uint ef = 30, uint max_ef = 30 ){
         
         vector<uint> compressed_hashes;
-        // vector<uint> global_neighbors;
-        // uint postings_traversed = 0;
-        // global_neighbors.reserve(10000);
         FarthestHeap global_neighbors(
             FarthestCompare{
                 &global_cache_ref_,
@@ -353,12 +246,12 @@ public:
         float rho = std::cos(theta * M_PI / 180.0f);
 
         std::queue<GraphSearchState> graph_queue;
-        // compressed_hashes.resize(num_masks_);
+
         compressed_hashes = sky_map.getCompressedHash(query_hash);
         
         for( uint mask_id = 0; mask_id < sky_map.num_masks_; mask_id++ ){
 
-            // uint shard = mask_id % num_shards_; 
+
             uint key = compressed_hashes[mask_id];
 
             auto it = hash_buckets_[mask_id].postings.find(key);
@@ -366,23 +259,6 @@ public:
                 continue;
             }
 
-            // uint start_index = it->second.start_index;
-            // uint item_count = it->second.item_count;
-            // graph_queue.push(it->second.graph.get());
-            // GraphSearchState state;
-            // state.graph = it->second.graph.get();
-            // uint ep = state.graph->setup_search(query);
-            // state.candidates = ClosestHeap( 
-            //     ClosestCompare{&state.graph->dot_products_, &query} 
-            // );
-            // state.local_neighbors = FarthestHeap(
-            //     FarthestCompare{&state.graph->dot_products_, &query}
-            // );
-            // state.greedy_neighbors = FarthestHeap(
-            //     FarthestCompare{&state.graph->dot_products_, &query}
-            // );
-            // state.candidates.push(ep);
-            // graph_queue.push(std::move(state));
 
             GraphSearchState state(
                 it->second.graph.get(),
@@ -400,20 +276,12 @@ public:
             
             // UPDATE: This function is not complete yet. Need to Add HNSW doubling beam logic, Share interpoint dot products, maybe create a small LRU Cache? Lucenes Multi Graph Search.
 
-            // for( uint i = start_index; i < start_index + item_count; i++  ){
-            //     uint global_id = doc_index_[shard][i];
-            //     if(!visited_[global_id]){
-            //         visited_[global_id] = 1;
-            //         candidates.push_back(global_id);
-            //     }
-            //     postings_traversed++;
-                
-            // }
+
             
 
         }
         while(!graph_queue.empty()){
-            graph_queue.front().graph->search_step(query, graph_queue, global_neighbors, rho, g);
+            graph_queue.front().graph->search_step(query, graph_queue, global_neighbors, rho, g_);
         }
         while(!global_neighbors.empty()){
             if(cache_.get(query, global_neighbors.top()) < rho) global_neighbors.pop();
@@ -421,164 +289,14 @@ public:
         }
         for(uint &x : global_seen_reset_) global_seen[x] = false;
         global_seen_reset_.clear();
-        return global_neighbors.get_container();
-        // for(uint &item_id : candidates ){
-        //         visited_[item_id] = 0; 
-        //     }
-        // return { candidates, postings_traversed };
+        auto result = global_neighbors.get_container();
+
+        cache_.reset();
+        return result;
+
 
     }
-    // UPDATE: This function needs to be reconfigured
-    // void debug_lookup(uint pool, uint key) {
-    //     auto it = hash_buckets_[pool].postings.find(key);
-    //     if (it == hash_buckets_[pool].postings.end())
-    //         cout << "NOT FOUND\n";
-    //     else
-    //         cout << it->second.start_index << " "
-    //             << it->second.item_count << endl;
-    // }
-
-    // UPDATE: Review these functions if they do not serve a purpose delete them.
-    // /**
-    //  * @brief It returns the result of a test as 0 (Negative) or 1 (Positive) and the defective item identified and length of postings traversed.
-    //  * IMPORTANT
-    //  * Please note that if the test result is negaative the uint value is set by default to 0.
-    //  * @param query_hashes The pre-computed hashes of the query vector.
-    //  * @param pool_index Index of the pool being evaluated.
-    //  * @return tuple<bool, uint, uint> Test Result and if positive also has the global_id of the positive item and the length of postings list traversed.
-    //  */
-    // inline std::tuple<bool, uint, uint> get_matches(const vector<uint> &query_hashes, uint pool_index) const {
-        
-    //     uint postings_traversed = 0;
-    //     if (num_hashes_ == 0 ) return {false, 0, postings_traversed};
-        
-                    
-    //     unordered_map<uint, uint> counts;
-    //     uint hash_misses = 0;
-    //     uint shard = pool_index % num_shards_; 
-
-
-    //     for(uint h = 0; h < num_hashes_ ; h++){
-    //         uint q_h = query_hashes[h];
-    //         uint key = getPoolHashKey(h, q_h);
-
-    //         // Checking if query hash can match threshold
-    //         if(hash_misses > num_hashes_ - threshold_){
-    //             return {false, 0, postings_traversed};
-    //         }
-            
-    //         // Skip if Query Hash doesn't exist in Index
-    //         auto it = hash_buckets_[pool_index].postings.find(key);
-    //         if(it == hash_buckets_[pool_index].postings.end()){
-    //             hash_misses++;
-    //             continue;
-    //         }
-
-    //         uint start_index = it->second.start_index;
-    //         uint item_count = it->second.item_count;
-    //         // it->second is just hash_buckets_[pool_index].postings[key] 
-
-  
-
-    //         for( uint i = start_index; i < start_index + item_count; i++  ){
-    //             uint global_id = doc_index_[shard][i];
-    //             postings_traversed++;
-    //             if(++counts[global_id] >= threshold_){
-    //                 // cout<<"Positive item_id : "<<global_id<<endl<<"Pool Index : "<<pool_index<<endl;
-    //                 return {true, global_id, postings_traversed};
-    //             }
-    //         }              
-    //     }
-    //     return {false, 0, postings_traversed};        
-    // }
-
-    // /**
-    //  * @brief It returns the result of a test as 0 (Negative) or 1 (Positive) and all defective items identified and length of postings traversed.
-    //  * IMPORTANT
-    //  * Please note that if the test result is negaative the uint value is set by default to 0.
-    //  * @param query_hashes The pre-computed hashes of the query vector.
-    //  * @param pool_index Index of the pool being evaluated.
-    //  * @return tuple<bool, uint, uint> Test Result and if positive also has the global_id of the positive item and the length of postings list traversed.
-    //  */
-    // inline std::tuple<bool, set<uint>, uint> get_full_matches(const vector<uint> &query_hashes, uint pool_index) const {
-        
-    //     uint postings_traversed = 0;       
-    //     set<uint> all_defectives;
-    //     if (num_hashes_ == 0 ) return {false, all_defectives, postings_traversed};
-                    
-    //     unordered_map<uint, uint> counts;
-    //     uint hash_misses = 0;
-    //     uint shard = pool_index % num_shards_; 
-
-
-    //     for(uint h = 0; h < num_hashes_ ; h++){
-    //         bool q_h = query_hashes[h];
-    //         uint key = getPoolHashKey(h, q_h);
-
-    //         // Checking if query hash can match threshold
-    //         if(hash_misses > num_hashes_ - threshold_){
-    //             return {false, all_defectives, postings_traversed};
-    //         }
-            
-    //         // Skip if Query Hash doesn't exist in Index
-    //         auto it = hash_buckets_[pool_index].postings.find(key);
-    //         if(it == hash_buckets_[pool_index].postings.end()){
-    //             hash_misses++;
-    //             continue;
-    //         }
-
-    //         uint start_index = it->second.start_index;
-    //         uint item_count = it->second.item_count;
-    //         // it->second is just hash_buckets_[pool_index].postings[key] 
-
-  
-
-    //         for( uint i = start_index; i < start_index + item_count; i++  ){
-    //             uint global_id = doc_index_[shard][i];
-    //             postings_traversed++;
-    //             if(++counts[global_id] == threshold_){
-    //                 // cout<<"Positive item_id : "<<global_id<<endl<<"Pool Index : "<<pool_index<<endl;
-    //                 all_defectives.insert(global_id);
-    //             }
-    //         }              
-    //     }
-       
-    //     return {!all_defectives.empty(), all_defectives, postings_traversed};        
-    // }
- 
-    /**
-     * @brief Returns the number of hash functions the index expects.
-     * @return uint Hash count.
-     */
-    // inline uint num_hashes() const { return num_hashes_; }
-
-    /**
-     * @brief Coordinates incremental searches across all matching mini-HNSW graphs using a round-robin queue. Maintains shared global top-K results, applies Lucene's local/global candidate competitiveness conditions, and removes graphs when they have no worthwhile candidates left. Each graph independently applies adaptive beam doubling when at least 70% of points lie within its angular cap.
-     */
-    // vector<uint> coordinated_search(queue<GraphSearchState> &graph_queue, double num_degrees, double g = 0.2, double ef_frac = 0.7, double max_ef_fraction = 0.2){
-    //     vector<uint> results;
-    //     vector<uint> local_ef;
-    //     local_ef.reserve(graph_queue.size());
-
-    //     queue<GraphSearchState> temp = graph_queue;
-    //     // ef queue initialized with 10 points in beginning or max_ef_fraction of points in the graph.
-    //     // Emperically I saw if you have ef search more than 0.2 of the graph we are the same as bruteforce.
-    //     while (!temp.empty()) {
-    //         HNSW* graph = temp.front();
-    //         temp.pop();
-
-            
-    //     }
-    //     FarthestHeap global_heap;
-
-        
-
-
-
-        
-
-    // }
-
+    
 
 };
 }

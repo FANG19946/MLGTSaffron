@@ -11,16 +11,6 @@
 // UPDATE: Add a structure where we can directly test as soon as a dot product is taken and it satisfies our threshold its added to the items to be returned
 
 
-
-
-
-
-
-
-
-
-
-
 class HNSW{
 private:
     struct Node{
@@ -58,7 +48,6 @@ public:
         dot_products_(cache, local_to_global_),
         dimension_(data.cols()),
         num_degrees_(num_degrees),
-        // num_features_(num_features),
         num_features_(0),
         debug_(debug),
         M_(M),
@@ -73,23 +62,7 @@ public:
         keepPrunedConnections_(false),
         rng_(42),
         dist_(0.0, 1.0)
-    {
-        
-        // hnsw_graph_.resize(num_features_);
-        // visited_.assign(num_features_, false);
-
-        // Insert the points sequentially and build the hnsw_graph_
-        // ProgressBar progress(num_features_);
-
-        // for (uint i = 0; i < num_features_; ++i) {
-        //     insert(i);
-        //     progress.update(i + 1);
-        // }
-
-        // std::cout << "\nHNSW indexing complete.\n";
-
-
-    }
+    {}
 
     void update_graph(uint item_id, vector<uint> &selected_neighbors, uint layer){
         Node &x = hnsw_graph_[item_id];
@@ -136,7 +109,7 @@ public:
         }
 
 
-        // ClosestHeap W(ClosestCompare{&dot_products_});
+
         ClosestHeap W(ClosestCompare{&dot_products_, &query});
         // vector<uint> W_vec;
         vector<uint> ep = {ep_};
@@ -211,7 +184,7 @@ public:
     uint get_farthest_point(const Eigen::VectorXf& query,  vector<uint>& W) {
         float worst_similarity = 1.0f;
         uint worst_item_id = 0;
-        // uint worst_index = 0;
+
 
         for (size_t i = 0; i < W.size(); ++i) {
             uint candidate_id = W[i];
@@ -221,7 +194,7 @@ public:
             if (similarity < worst_similarity) {
                 worst_similarity = similarity;
                 worst_item_id = candidate_id;
-                // worst_index = i;
+
             }
         }
         return worst_item_id;
@@ -283,7 +256,7 @@ public:
                         
             }
         }
-        // ClosestHeap W_d(ClosestCompare{&dot_products_});
+
         ClosestHeap W_d(ClosestCompare{&dot_products_, &query});
         vector<uint> selected_neighbors;
 
@@ -291,7 +264,7 @@ public:
             
             // Find the closest point to the query in W
             uint closest_point = get_closest_point(W);
-            // float similarity_W = dot_products_[closest_point];
+
             float similarity_W = dot_products_.get(query, closest_point);
 
             bool add_to_selected = true;
@@ -484,7 +457,13 @@ public:
   
 
 
-
+    /**
+     * @brief Search the HNSW graph for its K nearest neighbors.
+     * @param query The query vector.
+     * @param K The number of points to search.
+     * @param ef The number of candidates to consider during the search.
+     * @return K Nearest Elements that are closest to the query point according to the similarity threshold.
+     */
 
     vector<uint> search(const Eigen::VectorXf& query, uint K, uint ef){
 
@@ -506,6 +485,14 @@ public:
         return results;
     }
 
+
+    /**
+     * @brief Sets up the multi HNSW coordinated search by traversing first greedily to the layer 0.
+     * @param query The query vector.
+     * @param state GraphSearchState stores the search state of a graph in the coordinated multi HNSW search, it stores the local_neighbors of the graph and the greedy_neighbors and a reference to the global_neighbors.
+     * @param rho The similarity threshold we wish to probe for.
+     * @return State is updated so local_neighbors, greedy_neighbors and global_neighbors are initialized to the entry point for layer 0.
+     */
     void setup_search(const Eigen::VectorXf& query, GraphSearchState &state, float rho){
 
         ClosestHeap Found_Neighbors(ClosestCompare{&dot_products_, &query});
@@ -518,7 +505,7 @@ public:
         state.candidates.push(point);
         state.local_neighbors.push(point);
         state.greedy_neighbors.push(point);
-        if( !state.global_seen[local_to_global_[point]] && dot_products_.get(query, point) >= rho || state.global_neighbors.empty()) {
+        if( (!state.global_seen[local_to_global_[point]] && dot_products_.get(query, point) >= rho )|| state.global_neighbors.empty()) {
             state.global_neighbors.push(local_to_global_[point]);
             state.global_seen[local_to_global_[point]] = true;
             state.global_seen_reset.push_back(local_to_global_[point]);
@@ -529,11 +516,22 @@ public:
 
     }
 
-
+    /**
+     * @brief Rebind the Similarity Cache to a different Cache. (Used to have parallelized construction with temporary caches and then swapped for global shared cache after)
+     * @param cache The SimilarityCache.
+     * @return Graph's SimilarityCache is now pointing to new cache.
+     */
     void rebind_cache(SimilarityCache& cache) {
         dot_products_.rebind(cache);
     }
 
+    /**
+     * @brief Maintain a greedy_neighbors heap in the state. It stores g fraction of the closest local_neighbors, this is inline with Lucene's implementation of coordinated multi HNSW search. 
+     * @param state GraphSearchState it has local_neighbors and greedy_neighbors that this function utilizes.
+     * @param g Fraction of local_neighbors that greedy_neighbors contains.
+     * @param point Local item_id of the new point added to local_neighbors that is used to update greedy_neighbors.
+     * @return greedy_neighbors updated.
+     */
     void update_heap(GraphSearchState &state, float g, uint point, const Eigen::VectorXf& query){
         uint capacity = ceil(g * state.local_neighbors.size());
         if(state.greedy_neighbors.size() < capacity) state.greedy_neighbors.push(point);
@@ -543,6 +541,17 @@ public:
         }
     }
 
+    /**
+     * @brief One Serach Step in a HNSW graph in a coordinated search of multiple HNSW graphs for points that lie inside a similarity Threshold of Rho. Techniques of HSJ Ths are used in the search step to adapt Standard HNSW from KNN to a threshold based similarity search.
+     * @param query The query vector.
+     * @param graph_queue Queue of GraphSearchStates stores the search states of a graph in the coordinated multi HNSW search, it stores the local_neighbors of the graph and the greedy_neighbors and a reference to the global_neighbors.
+     * @param rho The similarity threshold we are probing for.
+     * @param g Fraction of local_neighbors that greedy_neighbors contains.
+     * @return One search step is performed for the graph in the Lucene's coordinated multi HNSW search.
+     */
+
+
+    //  UPDATE: get rid of passing global neighbors
     void search_step(const Eigen::VectorXf& query, queue<GraphSearchState> &graph_queue, FarthestHeap &global_neighbors, float rho, float g){
         GraphSearchState state = std::move(graph_queue.front());
         graph_queue.pop();
@@ -576,7 +585,7 @@ public:
                 reset_visited_.push_back(neighbor);
                 farthest_neighbor = get_farthest_point(state.local_neighbors);
                 uint greedy_farthest_neighbor = state.greedy_neighbors.top();
-                uint global_farthest_neighbor = global_neighbors.top();
+                uint global_farthest_neighbor = state.global_neighbors.top();
 
                 // UPDATE: Abstract this to a function
                 float neighbor_sim = dot_products_.get(query, neighbor);
@@ -601,7 +610,7 @@ public:
                     
                     if(dot_products_.get(query, neighbor) > dot_products_.getGlobal(query, global_farthest_neighbor) || dot_products_.get(query, neighbor) >= rho)
                         if(!state.global_seen[local_to_global_[neighbor]]){
-                            global_neighbors.push(local_to_global_[neighbor]);
+                            state.global_neighbors.push(local_to_global_[neighbor]);
                             state.global_seen[local_to_global_[neighbor]] = true;
                             state.global_seen_reset.push_back(local_to_global_[neighbor]);
                         }
@@ -613,11 +622,11 @@ public:
                         state.local_neighbors.pop();
                     }
 
-                    if (global_neighbors.size() > state.ef) {
-                        uint worst = get_farthest_point(global_neighbors);
+                    if (state.global_neighbors.size() > state.ef) {
+                        uint worst = get_farthest_point(state.global_neighbors);
 
                         if (dot_products_.getGlobal(query, worst) < rho){
-                            global_neighbors.pop();
+                            state.global_neighbors.pop();
                             // state.global_seen[worst] = false;
                         }
                     }
@@ -634,6 +643,15 @@ public:
     }
 
 
+    /**
+     * @brief Range Search according to HSJ Ths for HNSW adapted to Range search instead of KNN.
+     * @param query The query vector.
+     * @param ep The item_id of the entry point for the search.
+     * @param ef The number of candidates to consider during the search.
+     * @param layer The layer in which the neighbors are being selected.
+     * @param rho The similarity threshold we are probing for.
+     * @return One search step is performed for the graph in the Lucene's coordinated multi HNSW search.
+     */
      FarthestHeap search_range_layer(const Eigen::VectorXf& query, const vector<uint> &ep, uint ef, uint layer, float rho){
         // UPDATE: If we go about a paralelized approach we need a visited_ vector for each mini HNSW or better yet for each mask, however if it is a serialized approach you only need one for the entire Index. 
 
@@ -711,6 +729,7 @@ public:
 
 };
 
+// Constructor for GraphSearchState
 inline GraphSearchState::GraphSearchState(
     HNSW* graph,
     FarthestHeap& global_neighbors,

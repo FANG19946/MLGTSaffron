@@ -27,8 +27,9 @@ public:
     :
         num_features_(num_features),
         num_hashes_(num_hashes),
-        num_masks_(num_masks),
-        mask_size_(mask_size)
+        mask_size_(mask_size),
+        num_masks_(num_masks)
+
     {      
 
         vector<vector<bool>> all_masks;
