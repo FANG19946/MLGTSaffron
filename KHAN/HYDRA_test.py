@@ -125,7 +125,8 @@ def test_HYDRA(
     g: float = 0.2,
     epsilon: int = 0,
     ef: int = 10,
-) -> Tuple[float, float, float, float, float, float, float, float, float, float, float, float, float]:
+) -> Tuple[float, float, float, float, float, float, float, float, float,
+           float, float, int]:
 
     idx_start = time.time()
 
@@ -160,36 +161,60 @@ def test_HYDRA(
 
     # These metrics were specific to KHAN's hash-table probing.
     # HYDRA does not currently expose them.
+    # hash_times = []
+    # probe_times = []
+    # verification_times = []
+    # false_candidate_rates = []
+    # postings_traversed_list = []
+    # verified_counts_list = []
+    # rejected_counts_list = []
     hash_times = []
+    setup_times = []
+    coordinated_times = []
+    filter_times = []
+    reset_times = []
     probe_times = []
-    verification_times = []
-    false_candidate_rates = []
-    postings_traversed_list = []
-    verified_counts_list = []
-    rejected_counts_list = []
 
     for qidx in tqdm(range(num_queries), desc="Testing queries"):
         query = query_set[qidx]
 
         # HYDRA search
-        start_time = time.time()
-        retrieved_indices = HYDRA_index.search(query)
-        HYDRA_time = time.time() - start_time
+        # start_time = time.time()
+        # retrieved_indices = HYDRA_index.search(query)
+        # HYDRA_time = time.time() - start_time
+        # HYDRA search
+        (
+            retrieved_indices,
+            hashing_time,
+            setup_time,
+            coordinated_time,
+            filter_time,
+            reset_time,
+            probing_time
+        ) = HYDRA_index.search(query)
+
+        HYDRA_time = (
+            hashing_time
+            + setup_time
+            + coordinated_time
+            + filter_time
+            + reset_time
+        )
 
         HYDRA_times.append(HYDRA_time)
+
+        hash_times.append(hashing_time)
+        setup_times.append(setup_time)
+        coordinated_times.append(coordinated_time)
+        filter_times.append(filter_time)
+        reset_times.append(reset_time)
+        probe_times.append(probing_time)
 
         # HYDRA brute-force ground truth
         true_indices, naive_time = HYDRA_index.bruteSearch(query)
         naive_times.append(naive_time)
 
-        # KHAN-specific metrics are not exposed by HYDRA.
-        hash_times.append(0.0)
-        probe_times.append(0.0)
-        verification_times.append(0.0)
-        false_candidate_rates.append(0.0)
-        postings_traversed_list.append(0.0)
-        verified_counts_list.append(0.0)
-        rejected_counts_list.append(0.0)
+
 
         # Precision and recall
         retrieved_set: Set[int] = set(retrieved_indices)
@@ -199,7 +224,7 @@ def test_HYDRA(
 
         precision = (
             true_positives / len(retrieved_set)
-            if retrieved_set else 0.0
+            if retrieved_set else 1.0
         )
 
         recall = (
@@ -225,40 +250,35 @@ def test_HYDRA(
         total_precision += precision
         total_recall += recall
 
-    avg_HYDRA_time = total_HYDRA_time / num_queries
-    avg_HYDRA_time = avg_HYDRA_time*1000
-    avg_naive_time = total_naive_time / num_queries
-    avg_naive_time = avg_naive_time * 1000
-    avg_precision = total_precision / num_queries
-    avg_recall = total_recall / num_queries
+    avg_HYDRA_time = np.mean(HYDRA_times)
+    avg_naive_time = np.mean(naive_times) * 1000
 
-    avg_precision = avg_precision * 100
-    avg_recall = avg_recall * 100
+    avg_hash_time = np.mean(hash_times)
+    avg_setup_time = np.mean(setup_times)
+    avg_coordinated_time = np.mean(coordinated_times)
+    avg_filter_time = np.mean(filter_times)
+    avg_reset_time = np.mean(reset_times)
+    avg_probe_time = np.mean(probe_times)
+
+    avg_precision = (total_precision / num_queries) * 100
+    avg_recall = (total_recall / num_queries) * 100
 
     num_masks_ = HYDRA_index.num_masks_
 
-    avg_hash_time = 0.0
-    avg_probe_time = 0.0
-    avg_verification_time = 0.0
-    avg_false_candidate_rate = 0.0
-    avg_postings_traversed = 0.0
-    avg_verified_counts = 0.0
-    avg_rejected_counts = 0.0
-
-    save_HYDRA_search_times_csv(
-        HYDRA_times,
-        naive_times,
-        hash_times,
-        probe_times,
-        verification_times,
-        false_candidate_rates,
-        postings_traversed_list,
-        verified_counts_list,
-        rejected_counts_list,
-        CURRENT_DATASET,
-        ALGO_NAME,
-        num_degrees
-    )
+    # save_HYDRA_search_times_csv(
+    #     HYDRA_times,
+    #     naive_times,
+    #     hash_times,
+    #     probe_times,
+    #     verification_times,
+    #     false_candidate_rates,
+    #     postings_traversed_list,
+    #     verified_counts_list,
+    #     rejected_counts_list,
+    #     CURRENT_DATASET,
+    #     ALGO_NAME,
+    #     num_degrees
+    # )
 
     return (
         idx_time,
@@ -267,15 +287,13 @@ def test_HYDRA(
         avg_precision,
         avg_recall,
         avg_hash_time,
+        avg_setup_time,
+        avg_coordinated_time,
+        avg_filter_time,
+        avg_reset_time,
         avg_probe_time,
-        avg_verification_time,
-        avg_false_candidate_rate,
-        avg_postings_traversed,
-        avg_verified_counts,
-        avg_rejected_counts,
         num_masks_
     )
-
 
 if __name__ == "__main__":
 
@@ -439,12 +457,11 @@ if __name__ == "__main__":
                         avg_precision,
                         avg_recall,
                         avg_hash_time,
+                        avg_setup_time,
+                        avg_coordinated_time,
+                        avg_filter_time,
+                        avg_reset_time,
                         avg_probe_time,
-                        avg_verification_time,
-                        avg_false_candidate_rate,
-                        avg_postings_traversed,
-                        avg_verified_counts,
-                        avg_rejected_counts,
                         num_masks_
                     ) = results
 
@@ -467,4 +484,10 @@ if __name__ == "__main__":
                         log(f"Avg Naive Search: {avg_naive_time:.2f} ms")
                         log(f"Avg Precision: {avg_precision:.0f}")
                         log(f"Avg Recall: {avg_recall:.0f}")
+                        log(f"Avg Hashing: {avg_hash_time:.1f} ms")
+                        log(f"Avg Search Setup: {avg_setup_time:.1f} ms")
+                        log(f"Avg Coordinated Search: {avg_coordinated_time:.1f} ms")
+                        log(f"Avg Final Filter: {avg_filter_time:.1f} ms")
+                        log(f"Avg Reset: {avg_reset_time:.1f} ms")
+                        log(f"Avg Total Probing: {avg_probe_time:.1f} ms")
                         log("")

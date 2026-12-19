@@ -111,7 +111,7 @@ public:
 
 
         ClosestHeap W(ClosestCompare{&dot_products_, &query});
-        // vector<uint> W_vec;
+
         vector<uint> ep = {ep_};
         // Finding Entry Points till the layer in which the item appears is reached.
         for(uint layer = max_layer_; layer > hnsw_graph_[item_id].max_layer; --layer){
@@ -602,7 +602,9 @@ public:
                 bool competitive = improves_local &&
                 (improves_greedy || improves_global);
 
-                bool admit = competitive || local_has_space || within_range;
+                // bool admit = competitive || local_has_space || within_range;
+                bool admit = competitive || local_has_space;
+
 
                 if(admit){
                     state.candidates.push(neighbor);

@@ -279,7 +279,7 @@ public:
      * @return tuple[ vector<uint>, double, double, double ] The item_ids of the defective items, hashing_time, probing_time, verification_time.
      */
     // Changed search to return (topK, hashing_time, decoding_time, total_postings_traversed)
-    vector<uint> search(pybind11::array_t<float> query_arr) {
+    std::tuple<vector<uint>, double, double, double, double, double, double>  search(pybind11::array_t<float> query_arr) {
         Eigen::Map<const Eigen::VectorXf> q_raw(query_arr.data(), dimension_);
         Eigen::VectorXf query = q_raw;
         if (normalize_) {
@@ -291,30 +291,33 @@ public:
         auto t_hash_start = std::chrono::high_resolution_clock::now();
         vector<bool> query_hash = shared_hasher_(query);
         auto t_hash_end = std::chrono::high_resolution_clock::now();
-        double hashing_time = std::chrono::duration<double>(t_hash_end - t_hash_start).count();
+        // double hashing_time = std::chrono::duration<double>(t_hash_end - t_hash_start).count();
+        double hashing_time = std::chrono::duration<double, std::milli>(t_hash_end - t_hash_start).count();
             
         // Probing Time
         auto t_probe_start = std::chrono::high_resolution_clock::now();
-        vector<uint> verified_neighbors = heliosIndex_->get_matches(query_hash, sky_map_, query, num_degrees_, ef_);
+        // vector<uint> verified_neighbors = heliosIndex_->get_matches(query_hash, sky_map_, query, num_degrees_, ef_);
+        auto [verified_neighbors, setup_time, coordinated_time, filter_time, reset_time] = heliosIndex_->get_matches(query_hash, sky_map_, query, num_degrees_, ef_);
+
+
         auto t_probe_end = std::chrono::high_resolution_clock::now();
-        double probing_time = std::chrono::duration<double>(t_probe_end - t_probe_start).count();
+        // double probing_time = std::chrono::duration<double>(t_probe_end - t_probe_start).count();
+        double probing_time = std::chrono::duration<double, std::milli>(t_probe_end - t_probe_start).count();
 
-        // Verification Time
-        // auto t_verification_start = std::chrono::high_resolution_clock::now();
-        // // auto [hamming_verified_neighbors, hamming_candidate_rejection_rate] = verify_neighbors(query_hash, candidate_neighbors, num_hashes_ % 64);
-        // auto [verified_neighbors, candidate_rejection_rate] = verify_neighbors(query, candidate_neighbors);
-        // auto t_verification_end = std::chrono::high_resolution_clock::now();
-        // double verification_time = std::chrono::duration<double>(t_verification_end - t_verification_start).count();
-
-        // uint candidate_count = candidate_neighbors.size();
-        // uint verified_count = verified_neighbors.size();
-        // uint rejected_count = candidate_count - verified_count;
-
+        
 
         
         
 
-        return verified_neighbors;
+        return {
+            verified_neighbors,
+            hashing_time,
+            setup_time,
+            coordinated_time,
+            filter_time,
+            reset_time,
+            probing_time
+        };
     }
 
     /**
@@ -477,8 +480,8 @@ public:
      * @return vector<uint> Top K item indices.
      */
     inline vector<uint> operator()(pybind11::array_t<float> query_arr) {
-        // return std::get<0>(search(query_arr));
-        return search(query_arr);
+        return std::get<0>(search(query_arr));
+        // return search(query_arr);
     }
 
     /**

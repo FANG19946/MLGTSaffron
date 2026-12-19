@@ -208,7 +208,7 @@ public:
                     
                 }
                 // Switch to shared cache
-                local_cache.reset();
+                // local_cache.reset();
                 mini_hnsw.graph->rebind_cache(cache_);
             
 
@@ -233,7 +233,7 @@ public:
      * @return set<uint> That contains item_ids of the possible candidate items.
      */
 
-    vector<uint> get_matches(const vector<bool> &query_hash, const MaskMatrix &sky_map, const Eigen::VectorXf& query, double theta, uint ef = 30, uint max_ef = 30 ){
+    std::tuple<vector<uint>, double, double, double, double> get_matches(const vector<bool> &query_hash, const MaskMatrix &sky_map, const Eigen::VectorXf& query, double theta, uint ef = 30, uint max_ef = 30 ){
         
         vector<uint> compressed_hashes;
         FarthestHeap global_neighbors(
@@ -248,7 +248,9 @@ public:
         std::queue<GraphSearchState> graph_queue;
 
         compressed_hashes = sky_map.getCompressedHash(query_hash);
-        
+
+        auto setup_start = std::chrono::steady_clock::now();
+        // Search setup
         for( uint mask_id = 0; mask_id < sky_map.num_masks_; mask_id++ ){
 
 
@@ -280,19 +282,60 @@ public:
             
 
         }
+
+        auto setup_end = std::chrono::steady_clock::now();
+
+        double setup_search_time =
+            std::chrono::duration<double, std::milli>(
+                setup_end - setup_start
+            ).count();
+        
+        auto coordinated_search_start = std::chrono::steady_clock::now();
+        // Coordinated Search
         while(!graph_queue.empty()){
             graph_queue.front().graph->search_step(query, graph_queue, global_neighbors, rho, g_);
         }
+        auto coordinated_search_end = std::chrono::steady_clock::now();
+
+        double coordinated_search_time =
+            std::chrono::duration<double, std::milli>(
+                coordinated_search_end - coordinated_search_start
+            ).count();
+
+        
+        auto final_filter_start = std::chrono::steady_clock::now();
+        //Final Filter 
         while(!global_neighbors.empty()){
             if(cache_.get(query, global_neighbors.top()) < rho) global_neighbors.pop();
             else break;
         }
+        auto final_filter_end = std::chrono::steady_clock::now();
+        double final_filter_time =
+            std::chrono::duration<double, std::milli>(
+                final_filter_end - final_filter_start
+            ).count();
+
+        auto reset_start = std::chrono::steady_clock::now();
+        // resets
         for(uint &x : global_seen_reset_) global_seen[x] = false;
         global_seen_reset_.clear();
         auto result = global_neighbors.get_container();
 
         cache_.reset();
-        return result;
+        auto reset_end = std::chrono::steady_clock::now();
+
+        double reset_time =
+            std::chrono::duration<double, std::milli>(
+                reset_end - reset_start
+            ).count();
+
+        return {
+            result,
+            setup_search_time,
+            coordinated_search_time,
+            final_filter_time,
+            reset_time
+        };    
 
 
     }
