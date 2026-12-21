@@ -728,7 +728,94 @@ public:
     
 
 
+    void expand_node(uint local_id, const Eigen::VectorXf& query, float farthest_sim, float sim, float rho, GlobalCandidateHeap& Candidates, FarthestHeap& Found_Neighbors, uint ef, std::vector<bool>* global_seen, std::vector<uint>* global_seen_reset){
+        if(sim < farthest_sim && sim < rho){
+            return;
+        }
+        const Node& closest_candidate_node = hnsw_graph_[local_id];
+        uint layer = 0;
+        if(layer <= closest_candidate_node.max_layer){ //What is this line? is this just like a sanity check?
+                
+            for(const uint& neighbor : closest_candidate_node.neighbors[layer]){
 
+                if(!visited_[neighbor]){
+                    visited_[neighbor] = true;
+                    reset_visited_.push_back(neighbor);
+                    // farthest_neighbor = get_farthest_point(Found_Neighbors);
+
+                    if(dot_products_.get(query, neighbor) > farthest_sim || Found_Neighbors.size() < ef || dot_products_.get(query, neighbor) >= rho){
+
+                        GlobalSearchState state;
+                        state.local_id = neighbor;
+                        state.global_id = local_to_global_[neighbor];
+                        state.graph = this;
+                        state.similarity = dot_products_.get(query, neighbor);
+                        state.global_seen = global_seen;
+                        state.global_seen_reset = global_seen_reset;
+                        
+                        Candidates.push(state);
+
+                        if (!(*state.global_seen)[state.global_id]) {
+                            Found_Neighbors.push(state.global_id);
+                            (*state.global_seen)[state.global_id] = true;
+                            state.global_seen_reset->push_back(local_to_global_[neighbor]);
+                        }
+
+
+                        if(Found_Neighbors.size() > ef  ){
+                            // uint worst_neighbor = get_farthest_point(Found_Neighbors);
+                            // farthest_neighbor = get_farthest_point(Found_Neighbors);
+
+                            
+                            if(farthest_sim< rho)
+                                Found_Neighbors.pop();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+
+
+    void initialize_search(const Eigen::VectorXf& query, GlobalSearchState &state, float rho, FarthestHeap& Found_Neighbors){
+
+        ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
+        vector<uint> ep = {ep_};
+        for(uint layer = max_layer_; layer > 0; --layer){
+            Candidates = search_layer_closest(query, ep, 1, layer);
+            ep = {get_closest_point(Candidates)};
+            // visited_[ep.front()] = true;
+            // reset_visited_.push_back(ep.front());
+        }
+        uint point = ep.front();
+
+
+        state.local_id = point;
+        state.global_id = local_to_global_[point];
+        state.graph = this;
+        state.similarity = dot_products_.get(query, point);
+
+        // UPDATE: Add Global Seen to this.
+        if ((!(*state.global_seen)[state.global_id] &&
+     state.similarity >= rho) ||
+     Found_Neighbors.empty()) {
+            Found_Neighbors.push(local_to_global_[point]);
+            (*state.global_seen)[local_to_global_[point]] = true;
+            state.global_seen_reset->push_back(local_to_global_[point]);
+        }
+
+        visited_[point] = true;
+        reset_visited_.push_back(point);
+
+    }
+
+    void reset_visited(){
+        for(const uint& id : reset_visited_){
+            visited_[id] = false;
+        }
+        reset_visited_.clear();
+    }
 };
 
 // Constructor for GraphSearchState

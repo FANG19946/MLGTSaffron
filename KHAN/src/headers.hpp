@@ -225,7 +225,35 @@ struct GraphSearchState {
         uint max_ef,
         vector<uint> &global_seen_reset
     );
+    
 
 };
+
+struct GlobalSearchState {
+    HNSW* graph;
+    uint local_id;
+    uint global_id;
+    float similarity;
+
+    std::vector<bool>* global_seen;
+    std::vector<uint>* global_seen_reset;
+};
+// Highest similarity first: candidates to expand.
+struct GlobalCandidateComparator {
+    bool operator()(
+        const GlobalSearchState& a,
+        const GlobalSearchState& b
+    ) const {
+        return a.similarity < b.similarity;
+    }
+};
+
+
+using GlobalCandidateHeap = std::priority_queue<
+    GlobalSearchState,
+    std::vector<GlobalSearchState>,
+    GlobalCandidateComparator
+>;
+
 
 #endif /* D06ED106_555D_4C4D_8C5F_06CF6C90B5F0 */
