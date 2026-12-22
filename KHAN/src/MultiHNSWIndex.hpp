@@ -60,6 +60,7 @@ public:
     vector<bool> global_seen;
     vector<uint> global_seen_reset_;
     float g_;
+    HNSW global_layer_;
 
     
     /**
@@ -80,7 +81,8 @@ public:
         global_ids_(num_features),
         global_cache_ref_(cache_, global_ids_),
         data_eigen_(data),
-        g_(g)
+        g_(g), 
+        global_layer_(data, 0, cache_, 10, 8, 100, 50, 0.0, 0, 0)
         
     {
         std::iota(global_ids_.begin(), global_ids_.end(), 0);
@@ -220,6 +222,30 @@ public:
             progress.update(done);
                                 
         }
+
+        ProgressBar global_progress(num_features_);
+        std::atomic<uint64_t> completed{0};
+        // build global layer
+        cout<<"Building Global Layer"<<endl;
+        global_layer_.initialize_global_layer(num_features);
+        #pragma omp parallel for schedule(dynamic, 32)
+        for(uint item_id = 0; item_id <  num_features_; item_id++){
+            unordered_set<uint> neighbors;
+            for(uint mask_id = 0; mask_id < sky_map.num_masks_; mask_id++){
+                uint hash = sky_map.getCompressedHash(all_hashes[item_id], sky_map.masks_[mask_id]);
+                HNSW* graph = hash_buckets_[mask_id].postings.at(hash).graph.get();
+                unordered_set<uint> s = graph->get_neighbors(item_id);
+                neighbors.insert(s.begin(), s.end());
+
+            }
+            #pragma omp critical(global_layer_build)
+            {
+                global_layer_.build_global_layer(item_id, neighbors);
+            }
+            uint64_t done = completed.fetch_add(1) + 1;
+            global_progress.update(done);
+        }
+        cout<<"Global Layer Built."<<endl;
         
     }
 
@@ -242,13 +268,14 @@ public:
                 &query
             }
         );
-        GlobalCandidateHeap Candidates;
-        uint tr = t * num_masks_;
+        // GlobalCandidateHeap Candidates;
+        // uint tr = t * num_masks_;
 
 
         float rho = std::cos(theta * M_PI / 180.0f);
 
-        std::queue<HNSW*> graph_queue;
+        // std::queue<HNSW*> graph_queue;
+        vector<uint> enter_points;
 
 
         compressed_hashes = sky_map.getCompressedHash(query_hash);
@@ -270,10 +297,10 @@ public:
             state.global_seen_reset = &global_seen_reset_;
 
             state.graph = it->second.graph.get();
-            graph_queue.push(state.graph);
+            // graph_queue.push(state.graph);
 
-            state.graph->initialize_search(query, state, rho, Found_Neighbors);
-            Candidates.push(state);
+            state.graph->initialize_search(query, state, rho, Found_Neighbors, enter_points);
+            // Candidates.push(state);
             
 
 
@@ -315,13 +342,14 @@ public:
         // while(!graph_queue.empty()){
         //     graph_queue.front().graph->search_step(query, graph_queue, global_neighbors, rho, g_);
         // }
-        while(!Candidates.empty()){
-            GlobalSearchState state = Candidates.top();
-            Candidates.pop();
-            // float farthest_sim = cache_.get(query, Found_Neighbors.top());
-            float farthest_sim = Found_Neighbors.empty() ? -1.0f : cache_.get(query, Found_Neighbors.top());
-            state.graph->expand_node(state.local_id, query, farthest_sim, state.similarity, rho, Candidates, Found_Neighbors, tr, state.global_seen, state.global_seen_reset);
-        }
+        // while(!Candidates.empty()){
+        //     GlobalSearchState state = Candidates.top();
+        //     Candidates.pop();
+        //     // float farthest_sim = cache_.get(query, Found_Neighbors.top());
+        //     float farthest_sim = Found_Neighbors.empty() ? -1.0f : cache_.get(query, Found_Neighbors.top());
+        //     state.graph->expand_node(state.local_id, query, farthest_sim, state.similarity, rho, Candidates, Found_Neighbors, tr, state.global_seen, state.global_seen_reset);
+        // }
+        Found_Neighbors = global_layer_.search_range_layer(query, enter_points, ef, 0, rho);
 
 
 
@@ -336,10 +364,10 @@ public:
         
         auto final_filter_start = std::chrono::steady_clock::now();
         //Final Filter 
-        while(!Found_Neighbors.empty()){
-            if(cache_.get(query, Found_Neighbors.top()) < rho) Found_Neighbors.pop();
-            else break;
-        }
+        // while(!Found_Neighbors.empty()){
+        //     if(cache_.get(query, Found_Neighbors.top()) < rho) Found_Neighbors.pop();
+        //     else break;
+        // }
         auto final_filter_end = std::chrono::steady_clock::now();
         double final_filter_time =
             std::chrono::duration<double, std::milli>(
@@ -353,10 +381,10 @@ public:
         auto result = Found_Neighbors.get_container();
 
         cache_.reset();
-        while (!graph_queue.empty()){
-            graph_queue.front()->reset_visited();
-            graph_queue.pop();
-        }
+        // while (!graph_queue.empty()){
+        //     graph_queue.front()->reset_visited();
+        //     graph_queue.pop();
+        // }
         
         auto reset_end = std::chrono::steady_clock::now();
 

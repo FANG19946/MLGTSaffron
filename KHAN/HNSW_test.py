@@ -297,7 +297,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--ef",
         type=int,
-        default=50
+        default=10
     )
 
     parser.add_argument(

@@ -19,6 +19,7 @@ private:
     };
     const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data_eigen_;
     vector<uint> local_to_global_;
+    unordered_map<uint, uint> global_to_local_;
 
 
 public:
@@ -94,6 +95,7 @@ public:
         visited_.push_back(false);
         uint item_id = local_to_global_.size();
         local_to_global_.push_back(global_item_id);
+        global_to_local_[global_item_id] = item_id;
         
         hnsw_graph_[item_id].max_layer = static_cast<uint>(-std::log(x) * mL_);
         
@@ -714,7 +716,7 @@ public:
         }
         reset_visited_.clear();
 
-        while (!Found_Neighbors.empty() && Found_Neighbors.top() < rho)
+        while (!Found_Neighbors.empty() && dot_products_.get(query, Found_Neighbors.top()) < rho)
         {
             Found_Neighbors.pop();
         }
@@ -815,6 +817,88 @@ public:
             visited_[id] = false;
         }
         reset_visited_.clear();
+    }
+
+
+    void initialize_search(const Eigen::VectorXf& query, GlobalSearchState &state, float rho, FarthestHeap& Found_Neighbors, vector<uint> &enter_points){
+
+        ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
+        vector<uint> ep = {ep_};
+        for(uint layer = max_layer_; layer > 0; --layer){
+            Candidates = search_layer_closest(query, ep, 1, layer);
+            ep = {get_closest_point(Candidates)};
+            // visited_[ep.front()] = true;
+            // reset_visited_.push_back(ep.front());
+        }
+        uint point = ep.front();
+        uint global_id = local_to_global_[point];
+        float similarity = dot_products_.get(query, point);
+        if(!(*state.global_seen)[global_id]){
+            (*state.global_seen)[global_id] = true;
+            state.global_seen_reset->push_back(global_id);
+            enter_points.push_back(global_id);
+
+            if(Found_Neighbors.empty() || similarity > rho) Found_Neighbors.push(global_id);
+        }
+        
+
+
+    //     state.local_id = point;
+        // state.global_id = local_to_global_[point];
+    //     state.graph = this;
+    //     state.similarity = dot_products_.get(query, point);
+
+    //     // UPDATE: Add Global Seen to this.
+    //     if ((!(*state.global_seen)[state.global_id] &&
+    //  state.similarity >= rho) ||
+    //  Found_Neighbors.empty()) {
+    //         Found_Neighbors.push(local_to_global_[point]);
+    //         (*state.global_seen)[local_to_global_[point]] = true;
+    //         state.global_seen_reset->push_back(local_to_global_[point]);
+    //     }
+
+    //     visited_[point] = true;
+    //     reset_visited_.push_back(point);
+
+    }
+    void initialize_global_layer(uint num_features) {
+        hnsw_graph_.resize(num_features);
+        visited_.assign(num_features, false);
+        local_to_global_.resize(num_features);
+        std::iota(local_to_global_.begin(), local_to_global_.end(), 0);
+        for (auto& node : hnsw_graph_) {
+            node.max_layer = 0;
+            node.neighbors.resize(1);
+        }
+    }
+
+    void build_global_layer(uint item_id, unordered_set<uint> &neighbors){
+        Node &x = hnsw_graph_[item_id];
+        uint layer = 0;
+        vector<uint> v(neighbors.begin(), neighbors.end());
+        Eigen::VectorXf query = data_eigen_.row(item_id).transpose();
+        ClosestHeap candidates(
+            ClosestCompare{&dot_products_, &query},
+            std::move(v)
+        );
+        
+        x.neighbors[layer] = select_neighbors(query, candidates, M0_max_, 0, false, true);
+
+        dot_products_.reset();
+    }
+
+    unordered_set<uint> get_neighbors(uint global_id){
+        uint local_id = global_to_local_[global_id];
+        uint layer = 0;
+        vector<uint> v = hnsw_graph_[local_id].neighbors[layer];
+        for(uint &x : v){
+            x = local_to_global_[x];
+        }
+        unordered_set<uint> neighbors;
+        for (uint x : v) {
+            neighbors.insert(x);
+        }
+        return neighbors;
     }
 };
 
