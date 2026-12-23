@@ -160,8 +160,6 @@ public:
         for (uint mask_id = 0; mask_id < num_masks_; mask_id++) {
             
             std:: vector<Entry> entries;
-            // double expected = static_cast<double>(num_features) / (1ull << sky_map.mask_size_);
-
 
 
             entries.reserve(num_features);
@@ -210,7 +208,6 @@ public:
                     
                 }
                 // Switch to shared cache
-                // local_cache.reset();
                 mini_hnsw.graph->rebind_cache(cache_);
             
 
@@ -268,13 +265,11 @@ public:
                 &query
             }
         );
-        // GlobalCandidateHeap Candidates;
-        // uint tr = t * num_masks_;
+
 
 
         float rho = std::cos(theta * M_PI / 180.0f);
 
-        // std::queue<HNSW*> graph_queue;
         vector<uint> enter_points;
 
 
@@ -297,33 +292,10 @@ public:
             state.global_seen_reset = &global_seen_reset_;
 
             state.graph = it->second.graph.get();
-            // graph_queue.push(state.graph);
-
-            state.graph->initialize_search(query, state, rho, Found_Neighbors, enter_points);
-            // Candidates.push(state);
-            
 
 
-
-            // GraphSearchState state(
-            //     it->second.graph.get(),
-            //     global_neighbors,
-            //     global_seen,
-            //     query,
-            //     ef,
-            //     max_ef,
-            //     global_seen_reset_
-            // );
-
-            // state.graph->setup_search(query, state, rho);
-            // graph_queue.push(std::move(state));
-
-            
-            // UPDATE: This function is not complete yet. Need to Add HNSW doubling beam logic, Share interpoint dot products, maybe create a small LRU Cache? Lucenes Multi Graph Search.
-
-
-            
-
+            state.graph->initialize_search(query, state, rho, Found_Neighbors, enter_points);            
+            // UPDATE: maybe create a small LRU Cache?
         }
 
         auto setup_end = std::chrono::steady_clock::now();
@@ -339,20 +311,7 @@ public:
 
         
         // Coordinated Search
-        // while(!graph_queue.empty()){
-        //     graph_queue.front().graph->search_step(query, graph_queue, global_neighbors, rho, g_);
-        // }
-        // while(!Candidates.empty()){
-        //     GlobalSearchState state = Candidates.top();
-        //     Candidates.pop();
-        //     // float farthest_sim = cache_.get(query, Found_Neighbors.top());
-        //     float farthest_sim = Found_Neighbors.empty() ? -1.0f : cache_.get(query, Found_Neighbors.top());
-        //     state.graph->expand_node(state.local_id, query, farthest_sim, state.similarity, rho, Candidates, Found_Neighbors, tr, state.global_seen, state.global_seen_reset);
-        // }
         Found_Neighbors = global_layer_.search_range_layer(query, enter_points, ef, 0, rho);
-
-
-
 
         auto coordinated_search_end = std::chrono::steady_clock::now();
 
@@ -364,10 +323,6 @@ public:
         
         auto final_filter_start = std::chrono::steady_clock::now();
         //Final Filter 
-        // while(!Found_Neighbors.empty()){
-        //     if(cache_.get(query, Found_Neighbors.top()) < rho) Found_Neighbors.pop();
-        //     else break;
-        // }
         auto final_filter_end = std::chrono::steady_clock::now();
         double final_filter_time =
             std::chrono::duration<double, std::milli>(
@@ -381,10 +336,7 @@ public:
         auto result = Found_Neighbors.get_container();
 
         cache_.reset();
-        // while (!graph_queue.empty()){
-        //     graph_queue.front()->reset_visited();
-        //     graph_queue.pop();
-        // }
+
         
         auto reset_end = std::chrono::steady_clock::now();
 

@@ -729,7 +729,20 @@ public:
 
     
 
-
+   /**
+     * @brief Explore one node from the Global Candidate heap. It uses the HSJ Ths Variant of HNSW for Range Retrieval.
+     * @param local_id The local id of the mini HNSW graph.
+     * @param query The query vector.
+     * @param farthest_sim The farthest similarity of the point in the global Found_Neighbors.
+     * @param sim The similarity of the point being explored.
+     * @param rho The similarity threshold we are probing for.
+     * @param Candidates The Global Candidate Heap.
+     * @param Found_Neighbors The global Found_Neighbors.
+     * @param ef The ef search parameter.
+     * @param global_seen The points already explored till now.
+     * @param global_seen_reset The points already seen in exploration for resetting the global_seen vector.
+     * @return Complete exporation of the node.
+     */
     void expand_node(uint local_id, const Eigen::VectorXf& query, float farthest_sim, float sim, float rho, GlobalCandidateHeap& Candidates, FarthestHeap& Found_Neighbors, uint ef, std::vector<bool>* global_seen, std::vector<uint>* global_seen_reset){
         if(sim < farthest_sim && sim < rho){
             return;
@@ -765,10 +778,6 @@ public:
 
 
                         if(Found_Neighbors.size() > ef  ){
-                            // uint worst_neighbor = get_farthest_point(Found_Neighbors);
-                            // farthest_neighbor = get_farthest_point(Found_Neighbors);
-
-                            
                             if(farthest_sim< rho)
                                 Found_Neighbors.pop();
                         }
@@ -779,7 +788,14 @@ public:
     }
     
 
-
+   /**
+     * @brief Initialize search of the graph for Global Beam Search. The top layer traversals are performed for each mini Graph. (Each Graph is searched independently, a search state is a pair of {point, graph}, the same point may be searched independently across different graphs.)
+     * @param query The query vector.
+     * @param state Global Search state contains the local_id, graph pointer, global_id, similarity and pointers for global_seen and global_seen_reset.
+     * @param rho The similarity threshold we are probing for.
+     * @param Found_Neighbors The global Found_Neighbors.
+     * @return Initialize Search for Global Beam Search of {point, graph} pair.
+     */
     void initialize_search(const Eigen::VectorXf& query, GlobalSearchState &state, float rho, FarthestHeap& Found_Neighbors){
 
         ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
@@ -787,8 +803,6 @@ public:
         for(uint layer = max_layer_; layer > 0; --layer){
             Candidates = search_layer_closest(query, ep, 1, layer);
             ep = {get_closest_point(Candidates)};
-            // visited_[ep.front()] = true;
-            // reset_visited_.push_back(ep.front());
         }
         uint point = ep.front();
 
@@ -799,9 +813,7 @@ public:
         state.similarity = dot_products_.get(query, point);
 
         // UPDATE: Add Global Seen to this.
-        if ((!(*state.global_seen)[state.global_id] &&
-     state.similarity >= rho) ||
-     Found_Neighbors.empty()) {
+        if ((!(*state.global_seen)[state.global_id] && state.similarity >= rho) || Found_Neighbors.empty()) {
             Found_Neighbors.push(local_to_global_[point]);
             (*state.global_seen)[local_to_global_[point]] = true;
             state.global_seen_reset->push_back(local_to_global_[point]);
@@ -812,6 +824,10 @@ public:
 
     }
 
+     /**
+     * @brief Reset the visited vector of the graph.
+     * @return visited vector of graph is reset.
+     */
     void reset_visited(){
         for(const uint& id : reset_visited_){
             visited_[id] = false;
@@ -819,7 +835,15 @@ public:
         reset_visited_.clear();
     }
 
-
+   /**
+     * @brief Initialize search of the graph for Global Beam Search. The top layer traversals are performed for each mini Graph. The top layer traversal is used to obtain the enter points for the global search layer.
+     * @param query The query vector.
+     * @param state Global Search state contains the local_id, graph pointer, global_id, similarity and pointers for global_seen and global_seen_reset.
+     * @param rho The similarity threshold we are probing for.
+     * @param Found_Neighbors The global Found_Neighbors.
+     * @param enter_points The enter_points for the global search layer.
+     * @return Initialize enter_points for Global Beam Search.
+     */
     void initialize_search(const Eigen::VectorXf& query, GlobalSearchState &state, float rho, FarthestHeap& Found_Neighbors, vector<uint> &enter_points){
 
         ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
@@ -827,8 +851,6 @@ public:
         for(uint layer = max_layer_; layer > 0; --layer){
             Candidates = search_layer_closest(query, ep, 1, layer);
             ep = {get_closest_point(Candidates)};
-            // visited_[ep.front()] = true;
-            // reset_visited_.push_back(ep.front());
         }
         uint point = ep.front();
         uint global_id = local_to_global_[point];
@@ -842,25 +864,15 @@ public:
         }
         
 
-
-    //     state.local_id = point;
-        // state.global_id = local_to_global_[point];
-    //     state.graph = this;
-    //     state.similarity = dot_products_.get(query, point);
-
-    //     // UPDATE: Add Global Seen to this.
-    //     if ((!(*state.global_seen)[state.global_id] &&
-    //  state.similarity >= rho) ||
-    //  Found_Neighbors.empty()) {
-    //         Found_Neighbors.push(local_to_global_[point]);
-    //         (*state.global_seen)[local_to_global_[point]] = true;
-    //         state.global_seen_reset->push_back(local_to_global_[point]);
-    //     }
-
-    //     visited_[point] = true;
-    //     reset_visited_.push_back(point);
-
     }
+    
+    
+    
+   /**
+     * @brief Initialize the global search layer.
+     * @param num_features The number of points in the global layer.
+     * @return Initialize  Global Search Layer.
+     */    
     void initialize_global_layer(uint num_features) {
         hnsw_graph_.resize(num_features);
         visited_.assign(num_features, false);
@@ -871,7 +883,12 @@ public:
             node.neighbors.resize(1);
         }
     }
-
+    /**
+     * @brief Insert point in Global Layer and have its union of neighbors across LSH Buckets be connected in global layer and select the M best neighbors to connect in global layer across to HNSW Heuristic.
+     * @param item_id The item_id of the global layer.
+     * @param neighbors The neighbors of the point across the mini Graphs of all its LSH Buckets.
+     * @return Insert point in global layer and connect it to its neighbors.
+     */  
     void build_global_layer(uint item_id, unordered_set<uint> &neighbors){
         Node &x = hnsw_graph_[item_id];
         uint layer = 0;
@@ -887,6 +904,11 @@ public:
         dot_products_.reset();
     }
 
+    
+    /**
+     * @brief Get a set of neighbors of a point in the mini Graph.
+     * @return Neighbors of a point in the mini Graph. 
+     */  
     unordered_set<uint> get_neighbors(uint global_id){
         uint local_id = global_to_local_[global_id];
         uint layer = 0;
