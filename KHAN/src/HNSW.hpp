@@ -18,11 +18,11 @@ private:
         vector<vector<uint>> neighbors;
     };
     const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data_eigen_;
-    vector<uint> local_to_global_;
     unordered_map<uint, uint> global_to_local_;
 
 
 public:
+    vector<uint> local_to_global_;
     SimilarityCacheRef dot_products_;
     uint dimension_;
     double num_degrees_;
@@ -43,6 +43,7 @@ public:
     std::mt19937 rng_;
     std::uniform_real_distribution<double> dist_;
     vector<Node> hnsw_graph_;
+    vector<unordered_set<uint>> union_graph_;
 
     HNSW( const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, SimilarityCache &cache, double num_degrees = 10, uint M = 16, uint efConstruction = 200, uint ef = 50, double mL = 0.0 , uint ep = 0, int debug = 0):
         data_eigen_(data),
@@ -847,8 +848,10 @@ public:
     void initialize_search(const Eigen::VectorXf& query, GlobalSearchState &state, float rho, FarthestHeap& Found_Neighbors, vector<uint> &enter_points){
 
         ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
-        vector<uint> ep = {ep_};
-        for(uint layer = max_layer_; layer > 0; --layer){
+        vector<uint> ep = {state.ep};
+        // vector<uint> ep = {ep_};
+        for(uint layer = hnsw_graph_[ep.front()].max_layer; layer > 0; --layer){
+        // for(uint layer = max_layer_; layer > 0; --layer){
             Candidates = search_layer_closest(query, ep, 1, layer);
             ep = {get_closest_point(Candidates)};
         }
@@ -875,6 +878,7 @@ public:
      */    
     void initialize_global_layer(uint num_features) {
         hnsw_graph_.resize(num_features);
+        union_graph_.resize(num_features);
         visited_.assign(num_features, false);
         local_to_global_.resize(num_features);
         std::iota(local_to_global_.begin(), local_to_global_.end(), 0);
@@ -922,6 +926,63 @@ public:
         }
         return neighbors;
     }
+    
+    /**
+     * @brief Add the mini graph of the bucket to its mask graph. Layer 0 is not included in the mask graph since it is added to the global layer. 
+     * @param mini_graph Pointer to the LSH bucket's mini graph. 
+     * @return Top layers of bucket graph added into mask graph as disconnected graph segment.
+     */  
+    void add(HNSW* mini_graph){
+        for(uint i = 0; i < mini_graph->local_to_global_.size(); i++ ){
+            uint global_id = mini_graph->local_to_global_[i];
+            Node &x = mini_graph->hnsw_graph_[i];
+            for(int layer = x.max_layer; layer > 0; layer--){
+                for(uint j = 0; j < x.neighbors[layer].size(); j++  ){
+                    uint local_id = x.neighbors[layer][j];
+                    x.neighbors[layer][j] = mini_graph->local_to_global_[local_id];
+                }
+            }
+            hnsw_graph_[global_id] = std::move(x);
+        }
+    }
+
+
+    /**
+     * @brief Get a union of all edges of layer 0 in a LSH bucket in the global layer
+     * @param mini_graph Pointer to the LSH bucket's mini graph. 
+     * @return Layer 0 of bucket graph unioned into global layer.
+     */  
+    void unify(HNSW* mini_graph){
+        for(uint i = 0; i < mini_graph->local_to_global_.size(); i++ ){
+            uint layer = 0;
+            uint global_id = mini_graph->local_to_global_[i];
+            Node &x = mini_graph->hnsw_graph_[i];
+            for(uint j = 0; j < x.neighbors[layer].size(); j++  ){
+                uint local_id = x.neighbors[layer][j];
+                uint neighbor = mini_graph->local_to_global_[local_id];
+
+                union_graph_[global_id].insert(neighbor);
+            }
+            x.neighbors[layer].clear();
+            
+        }
+    }
+
+    void initialize_mask_graph(uint num_features) {
+        hnsw_graph_.resize(num_features);
+        visited_.assign(num_features, false);
+
+        local_to_global_.resize(num_features);
+        std::iota(local_to_global_.begin(), local_to_global_.end(), 0);
+
+        for (auto& node : hnsw_graph_) {
+            node.max_layer = 0;
+            node.neighbors.resize(1);
+        }
+
+        num_features_ = num_features;
+    }
+
 };
 
 // Constructor for GraphSearchState

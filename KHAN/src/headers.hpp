@@ -233,6 +233,7 @@ struct GlobalSearchState {
     HNSW* graph;
     uint local_id;
     uint global_id;
+    uint ep;
     float similarity;
 
     std::vector<bool>* global_seen;

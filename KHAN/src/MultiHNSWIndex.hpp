@@ -24,7 +24,7 @@ namespace hydra_hsnw{
 
     struct HashNode
     {
-        unordered_map<uint, MiniGraph> postings;
+        unordered_map<uint, uint> postings;
         
     };
 
@@ -61,6 +61,7 @@ public:
     vector<uint> global_seen_reset_;
     float g_;
     HNSW global_layer_;
+    vector<HNSW> mask_graphs_;
 
     
     /**
@@ -88,6 +89,16 @@ public:
         std::iota(global_ids_.begin(), global_ids_.end(), 0);
         hash_buckets_.resize(num_masks_);
         global_seen.resize(num_features);
+
+        mask_graphs_.reserve(num_masks_);
+        for (uint i = 0; i < num_masks_; i++) {
+            mask_graphs_.emplace_back(
+                data_eigen_, num_features_, cache_,
+                10, 8, 100, 50
+            );
+            mask_graphs_.back().initialize_mask_graph(num_features_);
+
+        }
         
     }
 
@@ -155,6 +166,8 @@ public:
 
         completed_masks = 0;
         cout << "Building Inverted Index for Each Mask" << endl;
+        global_layer_.initialize_global_layer(num_features);
+
         // UPDATE: Create local caches once per loop and then use them instead of creating one cache per iteration
         #pragma omp parallel for
         for (uint mask_id = 0; mask_id < num_masks_; mask_id++) {
@@ -208,11 +221,18 @@ public:
                     
                 }
                 // Switch to shared cache
-                mini_hnsw.graph->rebind_cache(cache_);
+                // mini_hnsw.graph->rebind_cache(cache_);
+                HNSW* mini_graph = mini_hnsw.graph.get();
+                uint global_ep = mini_graph->local_to_global_[mini_graph->ep_];
+
+                #pragma omp critical(global_unify)
+                {
+                    global_layer_.unify(mini_graph);
+                }
+                mask_graphs_[mask_id].add(mini_graph);
+                // global_layer_.unify(&mini_hnsw);
             
-
-
-                hash_buckets_[mask_id].postings[key] = std::move(mini_hnsw);
+                hash_buckets_[mask_id].postings[key] = global_ep;
 
             }
             uint64_t done = completed_masks.fetch_add(1) + 1;
@@ -224,24 +244,28 @@ public:
         std::atomic<uint64_t> completed{0};
         // build global layer
         cout<<"Building Global Layer"<<endl;
-        global_layer_.initialize_global_layer(num_features);
+        // global_layer_.initialize_global_layer(num_features);
         #pragma omp parallel for schedule(dynamic, 32)
         for(uint item_id = 0; item_id <  num_features_; item_id++){
-            unordered_set<uint> neighbors;
-            for(uint mask_id = 0; mask_id < sky_map.num_masks_; mask_id++){
-                uint hash = sky_map.getCompressedHash(all_hashes[item_id], sky_map.masks_[mask_id]);
-                HNSW* graph = hash_buckets_[mask_id].postings.at(hash).graph.get();
-                unordered_set<uint> s = graph->get_neighbors(item_id);
-                neighbors.insert(s.begin(), s.end());
+            unordered_set<uint> &neighbors = global_layer_.union_graph_[item_id] ;
+            // for(uint mask_id = 0; mask_id < sky_map.num_masks_; mask_id++){
+            //     uint hash = sky_map.getCompressedHash(all_hashes[item_id], sky_map.masks_[mask_id]);
+            //     HNSW* graph = hash_buckets_[mask_id].postings.at(hash).graph.get();
+            //     unordered_set<uint> s = graph->get_neighbors(item_id);
+            //     neighbors.insert(s.begin(), s.end());
 
-            }
+            // }
             #pragma omp critical(global_layer_build)
             {
                 global_layer_.build_global_layer(item_id, neighbors);
             }
+            neighbors.clear();
+
             uint64_t done = completed.fetch_add(1) + 1;
             global_progress.update(done);
         }
+        global_layer_.union_graph_.clear();
+        global_layer_.union_graph_.shrink_to_fit();
         cout<<"Global Layer Built."<<endl;
         
     }
@@ -291,7 +315,9 @@ public:
             state.global_seen = &global_seen;
             state.global_seen_reset = &global_seen_reset_;
 
-            state.graph = it->second.graph.get();
+            // state.graph = it->second.graph.get();
+            state.graph = &mask_graphs_[mask_id]; 
+            state.ep = it->second;
 
 
             state.graph->initialize_search(query, state, rho, Found_Neighbors, enter_points);            
