@@ -848,20 +848,20 @@ public:
     void initialize_search(const Eigen::VectorXf& query, GlobalSearchState &state, float rho, FarthestHeap& Found_Neighbors, vector<uint> &enter_points){
 
         ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
-        vector<uint> ep = {state.ep};
-        // vector<uint> ep = {ep_};
+        vector<uint> ep = {global_to_local_[state.ep]};
+
         for(uint layer = hnsw_graph_[ep.front()].max_layer; layer > 0; --layer){
-        // for(uint layer = max_layer_; layer > 0; --layer){
+
             Candidates = search_layer_closest(query, ep, 1, layer);
             ep = {get_closest_point(Candidates)};
         }
         uint point = ep.front();
         uint global_id = local_to_global_[point];
-        float similarity = dot_products_.get(query, point);
         if(!(*state.global_seen)[global_id]){
             (*state.global_seen)[global_id] = true;
             state.global_seen_reset->push_back(global_id);
             enter_points.push_back(global_id);
+            float similarity = dot_products_.get(query, point);
 
             if(Found_Neighbors.empty() || similarity > rho) Found_Neighbors.push(global_id);
         }
@@ -932,17 +932,56 @@ public:
      * @param mini_graph Pointer to the LSH bucket's mini graph. 
      * @return Top layers of bucket graph added into mask graph as disconnected graph segment.
      */  
-    void add(HNSW* mini_graph){
-        for(uint i = 0; i < mini_graph->local_to_global_.size(); i++ ){
-            uint global_id = mini_graph->local_to_global_[i];
+    // void add(HNSW* mini_graph){
+    //     for(uint i = 0; i < mini_graph->local_to_global_.size(); i++ ){
+    //         uint global_id = mini_graph->local_to_global_[i];
+    //         Node &x = mini_graph->hnsw_graph_[i];
+    //         for(int layer = x.max_layer; layer > 0; layer--){
+    //             for(uint j = 0; j < x.neighbors[layer].size(); j++  ){
+    //                 uint local_id = x.neighbors[layer][j];
+    //                 x.neighbors[layer][j] = mini_graph->local_to_global_[local_id];
+    //             }
+    //         }
+    //         hnsw_graph_[global_id] = std::move(x);
+    //     }
+    // }
+    void add(HNSW* mini_graph) {
+        uint mini_num_nodes = mini_graph->local_to_global_.size();
+        // if (mini_graph->max_layer_ == 0)
+        //     return;
+        vector<uint> mini_to_mask(mini_num_nodes, UINT_MAX);
+
+        // Assign new local IDs to nodes with upper layers.
+        for (uint i = 0; i < mini_num_nodes; i++) {
             Node &x = mini_graph->hnsw_graph_[i];
-            for(int layer = x.max_layer; layer > 0; layer--){
-                for(uint j = 0; j < x.neighbors[layer].size(); j++  ){
-                    uint local_id = x.neighbors[layer][j];
-                    x.neighbors[layer][j] = mini_graph->local_to_global_[local_id];
+
+            if (x.max_layer == 0)
+                continue;
+
+            uint global_id = mini_graph->local_to_global_[i];
+            uint local_id = local_to_global_.size();
+
+            mini_to_mask[i] = local_id;
+            local_to_global_.push_back(global_id);
+            visited_.push_back(false);
+            global_to_local_[global_id] = local_id;
+            hnsw_graph_.emplace_back();
+        }
+
+        // Move nodes and translate upper-layer neighbors.
+        for (uint i = 0; i < mini_num_nodes; i++) {
+            if (mini_to_mask[i] == UINT_MAX)
+                continue;
+
+            Node &x = mini_graph->hnsw_graph_[i];
+
+            for (uint layer = 1; layer <= x.max_layer; layer++) {
+                for (uint &neighbor : x.neighbors[layer]) {
+                    neighbor = mini_to_mask[neighbor];
                 }
             }
-            hnsw_graph_[global_id] = std::move(x);
+
+            hnsw_graph_[mini_to_mask[i]] = std::move(x);
         }
     }
 
@@ -968,19 +1007,29 @@ public:
         }
     }
 
-    void initialize_mask_graph(uint num_features) {
-        hnsw_graph_.resize(num_features);
-        visited_.assign(num_features, false);
+    // void initialize_mask_graph(uint num_features) {
+    //     hnsw_graph_.resize(num_features);
+    //     visited_.assign(num_features, false);
 
-        local_to_global_.resize(num_features);
-        std::iota(local_to_global_.begin(), local_to_global_.end(), 0);
+    //     local_to_global_.resize(num_features);
+    //     std::iota(local_to_global_.begin(), local_to_global_.end(), 0);
 
-        for (auto& node : hnsw_graph_) {
-            node.max_layer = 0;
-            node.neighbors.resize(1);
-        }
+    //     for (auto& node : hnsw_graph_) {
+    //         node.max_layer = 0;
+    //         node.neighbors.resize(1);
+    //     }
 
-        num_features_ = num_features;
+    //     num_features_ = num_features;
+    // }
+    void initialize_mask_graph() {
+        hnsw_graph_.clear();
+        visited_.clear();
+        local_to_global_.clear();
+        global_to_local_.clear();
+
+        ep_ = 0;
+        max_layer_ = 0;
+        num_features_ = 0;
     }
 
 };

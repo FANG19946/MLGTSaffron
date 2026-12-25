@@ -96,7 +96,7 @@ public:
                 data_eigen_, num_features_, cache_,
                 10, 8, 100, 50
             );
-            mask_graphs_.back().initialize_mask_graph(num_features_);
+            mask_graphs_.back().initialize_mask_graph();
 
         }
         
@@ -248,13 +248,7 @@ public:
         #pragma omp parallel for schedule(dynamic, 32)
         for(uint item_id = 0; item_id <  num_features_; item_id++){
             unordered_set<uint> &neighbors = global_layer_.union_graph_[item_id] ;
-            // for(uint mask_id = 0; mask_id < sky_map.num_masks_; mask_id++){
-            //     uint hash = sky_map.getCompressedHash(all_hashes[item_id], sky_map.masks_[mask_id]);
-            //     HNSW* graph = hash_buckets_[mask_id].postings.at(hash).graph.get();
-            //     unordered_set<uint> s = graph->get_neighbors(item_id);
-            //     neighbors.insert(s.begin(), s.end());
 
-            // }
             #pragma omp critical(global_layer_build)
             {
                 global_layer_.build_global_layer(item_id, neighbors);
