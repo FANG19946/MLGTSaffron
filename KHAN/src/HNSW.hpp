@@ -932,23 +932,8 @@ public:
      * @param mini_graph Pointer to the LSH bucket's mini graph. 
      * @return Top layers of bucket graph added into mask graph as disconnected graph segment.
      */  
-    // void add(HNSW* mini_graph){
-    //     for(uint i = 0; i < mini_graph->local_to_global_.size(); i++ ){
-    //         uint global_id = mini_graph->local_to_global_[i];
-    //         Node &x = mini_graph->hnsw_graph_[i];
-    //         for(int layer = x.max_layer; layer > 0; layer--){
-    //             for(uint j = 0; j < x.neighbors[layer].size(); j++  ){
-    //                 uint local_id = x.neighbors[layer][j];
-    //                 x.neighbors[layer][j] = mini_graph->local_to_global_[local_id];
-    //             }
-    //         }
-    //         hnsw_graph_[global_id] = std::move(x);
-    //     }
-    // }
     void add(HNSW* mini_graph) {
         uint mini_num_nodes = mini_graph->local_to_global_.size();
-        // if (mini_graph->max_layer_ == 0)
-        //     return;
         vector<uint> mini_to_mask(mini_num_nodes, UINT_MAX);
 
         // Assign new local IDs to nodes with upper layers.
@@ -1007,20 +992,7 @@ public:
         }
     }
 
-    // void initialize_mask_graph(uint num_features) {
-    //     hnsw_graph_.resize(num_features);
-    //     visited_.assign(num_features, false);
 
-    //     local_to_global_.resize(num_features);
-    //     std::iota(local_to_global_.begin(), local_to_global_.end(), 0);
-
-    //     for (auto& node : hnsw_graph_) {
-    //         node.max_layer = 0;
-    //         node.neighbors.resize(1);
-    //     }
-
-    //     num_features_ = num_features;
-    // }
     void initialize_mask_graph() {
         hnsw_graph_.clear();
         visited_.clear();

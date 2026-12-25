@@ -75,7 +75,6 @@ public:
         num_hashes_(num_hashes),
         threshold_(threshold),
         num_masks_(num_masks),
-        // num_shards_(32),
         num_features_(num_features),
         visited_(num_features_, 0),
         cache_(num_features, data),
@@ -220,8 +219,7 @@ public:
                     i--;
                     
                 }
-                // Switch to shared cache
-                // mini_hnsw.graph->rebind_cache(cache_);
+
                 HNSW* mini_graph = mini_hnsw.graph.get();
                 uint global_ep = mini_graph->local_to_global_[mini_graph->ep_];
 
@@ -230,7 +228,7 @@ public:
                     global_layer_.unify(mini_graph);
                 }
                 mask_graphs_[mask_id].add(mini_graph);
-                // global_layer_.unify(&mini_hnsw);
+
             
                 hash_buckets_[mask_id].postings[key] = global_ep;
 
@@ -244,7 +242,7 @@ public:
         std::atomic<uint64_t> completed{0};
         // build global layer
         cout<<"Building Global Layer"<<endl;
-        // global_layer_.initialize_global_layer(num_features);
+
         #pragma omp parallel for schedule(dynamic, 32)
         for(uint item_id = 0; item_id <  num_features_; item_id++){
             unordered_set<uint> &neighbors = global_layer_.union_graph_[item_id] ;
@@ -309,7 +307,7 @@ public:
             state.global_seen = &global_seen;
             state.global_seen_reset = &global_seen_reset_;
 
-            // state.graph = it->second.graph.get();
+
             state.graph = &mask_graphs_[mask_id]; 
             state.ep = it->second;
 
@@ -325,10 +323,9 @@ public:
                 setup_end - setup_start
             ).count();
         
+
+            
         auto coordinated_search_start = std::chrono::steady_clock::now();
-
-
-
         
         // Coordinated Search
         Found_Neighbors = global_layer_.search_range_layer(query, enter_points, ef, 0, rho);
