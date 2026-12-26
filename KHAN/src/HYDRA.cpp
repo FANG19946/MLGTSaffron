@@ -33,7 +33,10 @@ PYBIND11_MODULE(HYDRA, m) {
             bool,
             float,
             uint,
-            uint>(),
+            uint,
+            uint,
+            uint,
+            double>(),
             py::arg("data_points"),
             py::arg("num_neighbors"),
             py::arg("num_features"),
@@ -45,7 +48,13 @@ PYBIND11_MODULE(HYDRA, m) {
             py::arg("normalize") = true,
             py::arg("g") = 0.2,
             py::arg("epsilon") = 0,
-            py::arg("ef") = 10)
+            py::arg("ef") = 10,
+            py::arg("M") = 8,
+            py::arg("M0") = 8,
+            py::arg("mL") = 0.0)
+
+
+
 
         .def_readonly("threshold_", &HYDRA::threshold_)
         .def_readonly("all_hashes_", &HYDRA::all_hashes_)

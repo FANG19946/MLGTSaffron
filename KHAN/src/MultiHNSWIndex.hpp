@@ -62,6 +62,9 @@ public:
     float g_;
     HNSW global_layer_;
     vector<HNSW> mask_graphs_;
+    uint M_;
+    double mL_;
+
 
     
     /**
@@ -70,7 +73,7 @@ public:
      * @param num_hashes The number of hashes (LSH functions) per item.
      * @param threshold The number of matching hashes required for a query match.
      */
-    MultiHNSWIndex(const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, uint num_masks, uint num_hashes, uint threshold, float g = 0.2) 
+    MultiHNSWIndex(const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, uint num_masks, uint num_hashes, uint threshold, float g = 0.2, uint M = 8, uint M0 = 8, double mL = 0.0) 
         : 
         num_hashes_(num_hashes),
         threshold_(threshold),
@@ -82,7 +85,9 @@ public:
         global_cache_ref_(cache_, global_ids_),
         data_eigen_(data),
         g_(g), 
-        global_layer_(data, 0, cache_, 10, 8, 100, 50, 0.0, 0, 0)
+        global_layer_(data, 0, cache_, 10, M0, 100, 50, 0.0, 0, 0),
+        M_(M),
+        mL_(mL)
         
     {
         std::iota(global_ids_.begin(), global_ids_.end(), 0);
@@ -93,11 +98,14 @@ public:
         for (uint i = 0; i < num_masks_; i++) {
             mask_graphs_.emplace_back(
                 data_eigen_, num_features_, cache_,
-                10, 8, 100, 50
+                10, M, 100, 50
             );
             mask_graphs_.back().initialize_mask_graph();
 
         }
+        global_layer_.M_=M;
+        cout<<"Multi HNSW Index M: "<<M_<<endl;
+
         
     }
 
@@ -168,7 +176,7 @@ public:
         global_layer_.initialize_global_layer(num_features);
 
         // UPDATE: Create local caches once per loop and then use them instead of creating one cache per iteration
-        #pragma omp parallel for
+        #pragma omp parallel for 
         for (uint mask_id = 0; mask_id < num_masks_; mask_id++) {
             
             std:: vector<Entry> entries;
@@ -193,6 +201,7 @@ public:
                 
             // Create a local cache for this bucket
             SimilarityCache local_cache(num_features, data_eigen_);
+            // cout<<"Multi HNSW Index M: "<<M_<<endl;
 
             for(int i = (int)entries.size() - 1 ; i >= 0; ){
                 uint key = entries[i].key;    
@@ -203,10 +212,10 @@ public:
                     0,          // Initially empty
                     local_cache,
                     10,         // num_degrees
-                    8,          // M
+                    M_,          // M
                     100,        // efConstruction
                     50,         // ef
-                    0.0,        // mL (automatic)
+                    mL_,        // mL (automatic)
                     0,          // ep
                     0           // debug
                 );
@@ -221,16 +230,19 @@ public:
                 }
 
                 HNSW* mini_graph = mini_hnsw.graph.get();
-                uint global_ep = mini_graph->local_to_global_[mini_graph->ep_];
 
-                #pragma omp critical(global_unify)
-                {
-                    global_layer_.unify(mini_graph);
+                if(mini_hnsw.graph->max_layer_ == 0){
+                    // mini_hnsw.graph->promote();
                 }
+                global_layer_.unify(mini_graph);
+                
                 mask_graphs_[mask_id].add(mini_graph);
 
-            
-                hash_buckets_[mask_id].postings[key] = global_ep;
+                
+                uint global_ep = mini_graph->local_to_global_[mini_graph->ep_];
+                
+                if(mini_hnsw.graph->max_layer_ > 0)
+                    hash_buckets_[mask_id].postings[key] = global_ep;
 
             }
             uint64_t done = completed_masks.fetch_add(1) + 1;
@@ -247,15 +259,15 @@ public:
         for(uint item_id = 0; item_id <  num_features_; item_id++){
             unordered_set<uint> &neighbors = global_layer_.union_graph_[item_id] ;
 
-            #pragma omp critical(global_layer_build)
-            {
-                global_layer_.build_global_layer(item_id, neighbors);
-            }
+            
+            global_layer_.build_global_layer(item_id, neighbors);
+            
             neighbors.clear();
 
             uint64_t done = completed.fetch_add(1) + 1;
             global_progress.update(done);
         }
+        cout<<"Global Layer M: "<<global_layer_.M0_max_<<endl;
         global_layer_.union_graph_.clear();
         global_layer_.union_graph_.shrink_to_fit();
         cout<<"Global Layer Built."<<endl;
@@ -324,7 +336,7 @@ public:
             ).count();
         
 
-            
+
         auto coordinated_search_start = std::chrono::steady_clock::now();
         
         // Coordinated Search

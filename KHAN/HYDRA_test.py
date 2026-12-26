@@ -125,6 +125,9 @@ def test_HYDRA(
     g: float = 0.2,
     epsilon: int = 0,
     ef: int = 10,
+    M: int = 8,
+    M0: int = 8,
+    mL: float = 0.0,
 ) -> Tuple[float, float, float, float, float, float, float, float, float,
            float, float, int]:
 
@@ -142,7 +145,10 @@ def test_HYDRA(
             debug=verbose,
             g=g,
             epsilon=epsilon,
-            ef=ef 
+            ef=ef,
+            M=M,
+            M0=M0,
+            mL=mL
         )
     else:
         raise ValueError(f"Unknown algorithm: {algo_name}")
@@ -393,7 +399,21 @@ if __name__ == "__main__":
         default=10,
         help="efSearch parameter"
     )
-
+    parser.add_argument(
+        "--M",
+        type=int, 
+        default=8
+    )
+    parser.add_argument(
+        "--M0",
+        type=int, 
+        default=8
+    )
+    parser.add_argument(
+        "--mL",
+        type=float, 
+        default=0.0
+    )
     args = parser.parse_args()
 
     datasets_to_run = args.dataset
@@ -447,7 +467,10 @@ if __name__ == "__main__":
                         args.verbose,
                         g=args.g,
                         epsilon=args.epsilon,
-                        ef=args.ef
+                        ef=args.ef,
+                        M=args.M,
+                        M0=args.M0,
+                        mL=args.mL
                     )
 
                     (
@@ -480,7 +503,6 @@ if __name__ == "__main__":
                         )
                         log(f"Number of Queries Tested: {full_query_set.shape[0]}")
                         log(f"Number of Degrees: {num_degrees:.1f}")
-                        log(f"Avg HYDRA Search: {avg_HYDRA_time:.2f} ms")
                         log(f"Avg Naive Search: {avg_naive_time:.2f} ms")
                         log(f"Avg Precision: {avg_precision:.0f}")
                         log(f"Avg Recall: {avg_recall:.0f}")
@@ -490,4 +512,5 @@ if __name__ == "__main__":
                         log(f"Avg Final Filter: {avg_filter_time:.1f} ms")
                         log(f"Avg Reset: {avg_reset_time:.1f} ms")
                         log(f"Avg Total Probing: {avg_probe_time:.1f} ms")
+                        log(f"Avg HYDRA Search: {avg_HYDRA_time:.2f} ms")
                         log("")

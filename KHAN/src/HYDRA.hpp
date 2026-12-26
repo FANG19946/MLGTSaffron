@@ -45,6 +45,9 @@ public:
     uint epsilon_;
     float g_;
     uint ef_;
+    uint M_;
+    uint M0_;
+
 
 
 public:
@@ -65,7 +68,11 @@ public:
         bool normalize = true,
         float g = 0.2,
         uint epsilon = 0,
-        uint ef = 10
+        uint ef = 10,
+        uint M = 8,
+        uint M0 = 8,
+        double mL = 0.0
+
     ) :
         num_hashes_(num_hashes),
         hash_bits_(hash_bits),
@@ -78,10 +85,13 @@ public:
         all_hashes_(num_features_),
         epsilon_(epsilon), 
         g_(g),
-        ef_(ef)
+        ef_(ef),
+        M_(M),
+        M0_(M0)
+
     {
 
-
+        cout<<"HYDRA M: "<<M_<<endl;
 
         // Set Mask Size
         assert(num_features_ > 0);
@@ -238,7 +248,7 @@ public:
         cout<<"Building MultiHNSWIndex"<<endl;
         
         
-        heliosIndex_.emplace( data_eigen_, num_features_, num_masks_, num_hashes_, threshold_, g_);
+        heliosIndex_.emplace( data_eigen_, num_features_, num_masks_, num_hashes_, threshold_, g_, M, M0, mL);
 
         heliosIndex_->build(all_hashes_, sky_map_);
         // Index uses the mask matrix

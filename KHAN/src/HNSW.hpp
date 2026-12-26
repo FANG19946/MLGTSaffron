@@ -44,6 +44,7 @@ public:
     std::uniform_real_distribution<double> dist_;
     vector<Node> hnsw_graph_;
     vector<unordered_set<uint>> union_graph_;
+    vector<std::mutex> union_mutexes_;
 
     HNSW( const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data, uint num_features, SimilarityCache &cache, double num_degrees = 10, uint M = 16, uint efConstruction = 200, uint ef = 50, double mL = 0.0 , uint ep = 0, int debug = 0):
         data_eigen_(data),
@@ -599,7 +600,7 @@ public:
                 bool improves_local = neighbor_sim > farthest_neighbor_sim;
                 bool improves_greedy = neighbor_sim > greedy_farthest_sim;
                 bool improves_global = neighbor_sim > global_farthest_sim;
-                bool within_range = neighbor_sim >= rho;
+                // bool within_range = neighbor_sim >= rho;
                 bool local_has_space = state.local_neighbors.size() < state.ef;
 
                 bool competitive = improves_local &&
@@ -886,6 +887,8 @@ public:
             node.max_layer = 0;
             node.neighbors.resize(1);
         }
+        union_mutexes_ = vector<std::mutex>(num_features);
+
     }
     /**
      * @brief Insert point in Global Layer and have its union of neighbors across LSH Buckets be connected in global layer and select the M best neighbors to connect in global layer across to HNSW Heuristic.
@@ -898,14 +901,14 @@ public:
         uint layer = 0;
         vector<uint> v(neighbors.begin(), neighbors.end());
         Eigen::VectorXf query = data_eigen_.row(item_id).transpose();
-        ClosestHeap candidates(
-            ClosestCompare{&dot_products_, &query},
-            std::move(v)
-        );
+        // ClosestHeap candidates(
+        //     ClosestCompare{&dot_products_, &query},
+        //     std::move(v)
+        // );
         
-        x.neighbors[layer] = select_neighbors(query, candidates, M0_max_, 0, false, true);
+        x.neighbors[layer] = select_neighbors_uncached(query, v, M0_max_);
 
-        dot_products_.reset();
+        // dot_products_.reset();
     }
 
     
@@ -977,16 +980,22 @@ public:
      * @return Layer 0 of bucket graph unioned into global layer.
      */  
     void unify(HNSW* mini_graph){
+        #pragma omp parallel for
         for(uint i = 0; i < mini_graph->local_to_global_.size(); i++ ){
             uint layer = 0;
             uint global_id = mini_graph->local_to_global_[i];
             Node &x = mini_graph->hnsw_graph_[i];
+
+            union_mutexes_[global_id].lock();
+
             for(uint j = 0; j < x.neighbors[layer].size(); j++  ){
                 uint local_id = x.neighbors[layer][j];
                 uint neighbor = mini_graph->local_to_global_[local_id];
 
                 union_graph_[global_id].insert(neighbor);
             }
+            union_mutexes_[global_id].unlock();
+
             x.neighbors[layer].clear();
             
         }
@@ -1002,6 +1011,21 @@ public:
         ep_ = 0;
         max_layer_ = 0;
         num_features_ = 0;
+    }
+
+    void promote() {
+        if (hnsw_graph_.empty())
+            return;
+
+        std::uniform_int_distribution<uint> dist(0, hnsw_graph_.size() - 1);
+        uint point_id = dist(rng_);
+
+        Node& node = hnsw_graph_[point_id];
+        node.max_layer = 1;
+        node.neighbors.resize(2);
+
+        max_layer_ = 1;
+        ep_ = point_id;
     }
 
 };
