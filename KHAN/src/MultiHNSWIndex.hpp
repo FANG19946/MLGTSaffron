@@ -240,9 +240,11 @@ public:
 
                 
                 uint global_ep = mini_graph->local_to_global_[mini_graph->ep_];
+                uint mask_ep = mask_graphs_[mask_id].global_to_local_[global_ep];
+
                 
                 if(mini_hnsw.graph->max_layer_ > 0)
-                    hash_buckets_[mask_id].postings[key] = global_ep;
+                    hash_buckets_[mask_id].postings[key] = mask_ep;
 
             }
             uint64_t done = completed_masks.fetch_add(1) + 1;
@@ -299,6 +301,7 @@ public:
         float rho = std::cos(theta * M_PI / 180.0f);
 
         vector<uint> enter_points;
+        enter_points.reserve(2*num_masks_);
 
 
         compressed_hashes = sky_map.getCompressedHash(query_hash);

@@ -13,7 +13,8 @@ from tqdm import tqdm
 from typing import List, Tuple, Set
 from argparse import ArgumentParser
 from data_dir import DATASETS_DIR
-
+import json
+import math
 CUR_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(CUR_DIR)
 
@@ -29,6 +30,82 @@ from HYDRA import HYDRA
 
 CURRENT_DATASET = None
 ALGO_NAME = None
+
+
+GROUND_TRUTH_DIR = "/mnt/Drive4/GroundTruth"
+
+
+class AngularGroundTruth:
+
+    def __init__(self, dataset_name):
+
+        self.path = os.path.join(
+            GROUND_TRUTH_DIR,
+            dataset_name,
+            "angles_30"
+        )
+
+        if not os.path.isdir(self.path):
+            raise FileNotFoundError(
+                f"Ground truth not found: {self.path}"
+            )
+
+        # Load metadata.
+        with open(
+            os.path.join(self.path, "manifest.json"),
+            "r"
+        ) as f:
+            self.manifest = json.load(f)
+
+        # Memory-map the ground truth files (read-only).
+        self.offsets = np.load(
+            os.path.join(self.path, "offsets.npy"),
+            mmap_mode="r"
+        )
+
+        self.ids = np.memmap(
+            os.path.join(self.path, "ids.bin"),
+            dtype=np.uint32,
+            mode="r"
+        )
+
+        self.similarities = np.memmap(
+            os.path.join(self.path, "similarities.bin"),
+            dtype=np.float32,
+            mode="r"
+        )
+
+        print(
+            f"Loaded ground truth for {dataset_name}: "
+            f"{len(self.ids):,} matching points"
+        )
+
+    def get(self, query_id, angle, num_features=None):
+
+        start = int(self.offsets[query_id])
+        end = int(self.offsets[query_id + 1])
+
+        query_sims = self.similarities[start:end]
+
+        threshold = np.float32(
+            math.cos(math.radians(angle))
+        )
+
+        # Similarities are sorted in descending order.
+        count = np.searchsorted(
+            -query_sims,
+            -threshold,
+            side="right"
+        )
+
+        # Return the matching point IDs.
+        result = self.ids[start:start + count]
+
+        # Support experiments using a subset of the dataset.
+        if num_features is not None:
+            result = result[result < num_features]
+
+        return result
 
 
 def plot_saffron_search_times(
@@ -117,6 +194,7 @@ def test_HYDRA(
     dataset: ndarray,
     query_set: ndarray,
     num_neighbors: int,
+    ground_truth,
     algo_name: str = "HYDRA",
     num_hashes: int = 512,
     num_degrees: float = 10,
@@ -217,8 +295,14 @@ def test_HYDRA(
         probe_times.append(probing_time)
 
         # HYDRA brute-force ground truth
-        true_indices, naive_time = HYDRA_index.bruteSearch(query)
-        naive_times.append(naive_time)
+        # true_indices, naive_time = HYDRA_index.bruteSearch(query)
+        # naive_times.append(naive_time)
+        # Precomputed ground truth
+        true_indices = ground_truth.get(
+            qidx,
+            num_degrees,
+            dataset.shape[0]
+        )
 
 
 
@@ -252,12 +336,13 @@ def test_HYDRA(
             print(f"  Precision: {precision:.4f}, Recall: {recall:.4f}")
 
         total_HYDRA_time += HYDRA_time
-        total_naive_time += naive_time
+        # total_naive_time += naive_time
         total_precision += precision
         total_recall += recall
 
     avg_HYDRA_time = np.mean(HYDRA_times)
-    avg_naive_time = np.mean(naive_times) * 1000
+    # avg_naive_time = np.mean(naive_times) * 1000
+    avg_naive_time = float("nan")
 
     avg_hash_time = np.mean(hash_times)
     avg_setup_time = np.mean(setup_times)
@@ -330,7 +415,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--num-queries", "-q",
         type=int,
-        default=1000,
+        default=10000,
         help="Number of queries to test"
     )
 
@@ -434,6 +519,7 @@ if __name__ == "__main__":
         try:
             full_dataset = np.load(os.path.join(data_path, "X.npy"))
             full_query_set = np.load(os.path.join(data_path, "Q.npy"))
+            ground_truth = AngularGroundTruth(dname)
         except FileNotFoundError:
             print(f"\n[Error] Dataset files not found in {data_path}. Skipping.")
             continue
@@ -460,6 +546,7 @@ if __name__ == "__main__":
                         full_dataset,
                         full_query_set,
                         args.num_neighbors,
+                        ground_truth,
                         algo,
                         nh,
                         num_degrees,
@@ -503,7 +590,7 @@ if __name__ == "__main__":
                         )
                         log(f"Number of Queries Tested: {full_query_set.shape[0]}")
                         log(f"Number of Degrees: {num_degrees:.1f}")
-                        log(f"Avg Naive Search: {avg_naive_time:.2f} ms")
+                        # log(f"Avg Naive Search: {avg_naive_time:.2f} ms")
                         log(f"Avg Precision: {avg_precision:.0f}")
                         log(f"Avg Recall: {avg_recall:.0f}")
                         log(f"Avg Hashing: {avg_hash_time:.1f} ms")

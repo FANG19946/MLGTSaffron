@@ -18,10 +18,10 @@ private:
         vector<vector<uint>> neighbors;
     };
     const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>& data_eigen_;
-    unordered_map<uint, uint> global_to_local_;
 
 
 public:
+    unordered_map<uint, uint> global_to_local_;
     vector<uint> local_to_global_;
     SimilarityCacheRef dot_products_;
     uint dimension_;
@@ -849,7 +849,18 @@ public:
     void initialize_search(const Eigen::VectorXf& query, GlobalSearchState &state, float rho, FarthestHeap& Found_Neighbors, vector<uint> &enter_points){
 
         ClosestHeap Candidates(ClosestCompare{&dot_products_, &query});
-        vector<uint> ep = {global_to_local_[state.ep]};
+        vector<uint> ep = {state.ep};
+        
+        if(hnsw_graph_[ep.front()].max_layer == 1 && hnsw_graph_[ep.front()].neighbors[1].empty()){
+            uint global_id = local_to_global_[state.ep];
+
+            if(!(*state.global_seen)[global_id]){
+                (*state.global_seen)[global_id] = true;
+                state.global_seen_reset->push_back(global_id);
+                enter_points.push_back(global_id);
+            }
+            return;
+        }
 
         for(uint layer = hnsw_graph_[ep.front()].max_layer; layer > 0; --layer){
 
@@ -862,9 +873,9 @@ public:
             (*state.global_seen)[global_id] = true;
             state.global_seen_reset->push_back(global_id);
             enter_points.push_back(global_id);
-            float similarity = dot_products_.get(query, point);
+            // float similarity = dot_products_.get(query, point);
 
-            if(Found_Neighbors.empty() || similarity > rho) Found_Neighbors.push(global_id);
+            // if(Found_Neighbors.empty() || similarity > rho) Found_Neighbors.push(global_id);
         }
         
 
