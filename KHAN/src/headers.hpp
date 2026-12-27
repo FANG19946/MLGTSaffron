@@ -7,7 +7,8 @@
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 #include <pybind11/eigen.h>
-// #include "SimilarityCache.hpp"
+#include <string>
+#include <unordered_map>
 
 typedef unsigned int uint;
 
@@ -256,5 +257,16 @@ using GlobalCandidateHeap = std::priority_queue<
     GlobalCandidateComparator
 >;
 
+struct SearchStats {
+    std::unordered_map<std::string, double> metrics;
 
+    double& operator[](const std::string& key) {
+        return metrics[key];
+    }
+
+    double get(const std::string& key) const {
+        auto it = metrics.find(key);
+        return it != metrics.end() ? it->second : 0.0;
+    }
+};
 #endif /* D06ED106_555D_4C4D_8C5F_06CF6C90B5F0 */

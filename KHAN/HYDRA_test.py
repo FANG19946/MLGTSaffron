@@ -267,15 +267,14 @@ def test_HYDRA(
         # retrieved_indices = HYDRA_index.search(query)
         # HYDRA_time = time.time() - start_time
         # HYDRA search
-        (
-            retrieved_indices,
-            hashing_time,
-            setup_time,
-            coordinated_time,
-            filter_time,
-            reset_time,
-            probing_time
-        ) = HYDRA_index.search(query)
+        retrieved_indices, stats = HYDRA_index.search(query)
+
+        hashing_time = stats["hashing_time"]
+        setup_time = stats["setup_time"]
+        coordinated_time = stats["coordinated_time"]
+        filter_time = stats["filter_time"]
+        reset_time = stats["reset_time"]
+        probing_time = stats["probing_time"]
 
         HYDRA_time = (
             hashing_time

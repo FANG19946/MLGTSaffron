@@ -286,7 +286,7 @@ public:
      * @return set<uint> That contains item_ids of the possible candidate items.
      */
 
-    std::tuple<vector<uint>, double, double, double, double> get_matches(const vector<bool> &query_hash, const MaskMatrix &sky_map, const Eigen::VectorXf& query, double theta, uint ef = 30, uint t = 1 ){
+    vector<uint> get_matches(const vector<bool> &query_hash, const MaskMatrix &sky_map, const Eigen::VectorXf& query, double theta, SearchStats& stats, uint ef = 30, uint t = 1 ){
         
         vector<uint> compressed_hashes;
         FarthestHeap Found_Neighbors(
@@ -333,7 +333,7 @@ public:
 
         auto setup_end = std::chrono::steady_clock::now();
 
-        double setup_search_time =
+        stats["setup_time"]  =
             std::chrono::duration<double, std::milli>(
                 setup_end - setup_start
             ).count();
@@ -347,7 +347,7 @@ public:
 
         auto coordinated_search_end = std::chrono::steady_clock::now();
 
-        double coordinated_search_time =
+       stats["coordinated_time"] =
             std::chrono::duration<double, std::milli>(
                 coordinated_search_end - coordinated_search_start
             ).count();
@@ -356,7 +356,7 @@ public:
         auto final_filter_start = std::chrono::steady_clock::now();
         //Final Filter 
         auto final_filter_end = std::chrono::steady_clock::now();
-        double final_filter_time =
+        stats["filter_time"] =
             std::chrono::duration<double, std::milli>(
                 final_filter_end - final_filter_start
             ).count();
@@ -372,18 +372,12 @@ public:
         
         auto reset_end = std::chrono::steady_clock::now();
 
-        double reset_time =
+        stats["reset_time"] =
             std::chrono::duration<double, std::milli>(
                 reset_end - reset_start
             ).count();
 
-        return {
-            result,
-            setup_search_time,
-            coordinated_search_time,
-            final_filter_time,
-            reset_time
-        };    
+        return result;
 
 
     }

@@ -61,7 +61,17 @@ PYBIND11_MODULE(HYDRA, m) {
         .def_readonly("packed_hashes_", &HYDRA::packed_hashes_)
         .def_readonly("num_masks_", &HYDRA::num_masks_)
 
-        .def("search", &HYDRA::search, py::arg("query"))
+        // .def("search", &HYDRA::search, py::arg("query"))
+        .def("search", [](HYDRA &self, py::array_t<float> query) {
+            auto [neighbors, stats] = self.search(query);
+
+            py::dict metrics;
+            for (const auto &[key, value] : stats.metrics) {
+                metrics[py::str(key)] = value;
+            }
+
+            return py::make_tuple(neighbors, metrics);
+        }, py::arg("query"))
         .def("bruteSearch", &HYDRA::bruteSearch, py::arg("query"))
         .def("__call__", &HYDRA::operator(), py::arg("query"));
 
