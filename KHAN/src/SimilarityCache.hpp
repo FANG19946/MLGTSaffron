@@ -37,6 +37,10 @@ public:
         }
         reset_dot_products_.clear();
     }
+
+    size_t size() const {
+        return reset_dot_products_.size();
+    }
     
 
 };

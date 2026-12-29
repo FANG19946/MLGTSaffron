@@ -237,6 +237,7 @@ def test_HYDRA(
     total_naive_time = 0.0
     total_precision = 0.0
     total_recall = 0.0
+    total_dot_prods = 0
 
     num_queries = query_set.shape[0]
 
@@ -275,6 +276,7 @@ def test_HYDRA(
         filter_time = stats["filter_time"]
         reset_time = stats["reset_time"]
         probing_time = stats["probing_time"]
+        total_dot_prods += stats["dot_prods_taken"]
 
         HYDRA_time = (
             hashing_time
@@ -349,6 +351,7 @@ def test_HYDRA(
     avg_filter_time = np.mean(filter_times)
     avg_reset_time = np.mean(reset_times)
     avg_probe_time = np.mean(probe_times)
+    avg_dot_prods = total_dot_prods / num_queries
 
     avg_precision = (total_precision / num_queries) * 100
     avg_recall = (total_recall / num_queries) * 100
@@ -382,6 +385,7 @@ def test_HYDRA(
         avg_filter_time,
         avg_reset_time,
         avg_probe_time,
+        avg_dot_prods,
         num_masks_
     )
 
@@ -571,6 +575,7 @@ if __name__ == "__main__":
                         avg_filter_time,
                         avg_reset_time,
                         avg_probe_time,
+                        avg_dot_prods,
                         num_masks_
                     ) = results
 
@@ -598,5 +603,6 @@ if __name__ == "__main__":
                         log(f"Avg Final Filter: {avg_filter_time:.1f} ms")
                         log(f"Avg Reset: {avg_reset_time:.1f} ms")
                         log(f"Avg Total Probing: {avg_probe_time:.1f} ms")
+                        log(f"Avg Dot Products per Query: {avg_dot_prods:,.0f}")
                         log(f"Avg HYDRA Search: {avg_HYDRA_time:.2f} ms")
                         log("")

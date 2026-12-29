@@ -76,7 +76,7 @@ public:
             hnsw_graph_[neighbor].neighbors[layer].push_back(item_id);
             if(hnsw_graph_[neighbor].neighbors[layer].size() > max_neighbors){
                 Eigen::VectorXf query = data_eigen_.row(local_to_global_[neighbor]).transpose();
-                hnsw_graph_[neighbor].neighbors[layer] = select_neighbors_uncached( query, hnsw_graph_[neighbor].neighbors[layer], max_neighbors );
+                hnsw_graph_[neighbor].neighbors[layer] = select_neighbors_uncached_optimized( query, hnsw_graph_[neighbor].neighbors[layer], max_neighbors );
             }
         }
         
@@ -917,7 +917,7 @@ public:
         //     std::move(v)
         // );
         
-        x.neighbors[layer] = select_neighbors_uncached(query, v, M0_max_);
+        x.neighbors[layer] = select_neighbors_uncached_optimized(query, v, M0_max_);
 
         // dot_products_.reset();
     }
@@ -1038,6 +1038,83 @@ public:
         max_layer_ = 1;
         ep_ = point_id;
     }
+
+
+    vector<uint> select_neighbors_uncached_optimized(
+        const Eigen::VectorXf& query,
+        const vector<uint>& C,
+        uint M
+    ) {
+        if (C.empty() || M == 0)
+            return {};
+
+        // Calculate query similarities exactly once.
+        vector<pair<float, uint>> candidates;
+        candidates.reserve(C.size());
+
+        for (uint id : C) {
+            uint global_id = local_to_global_[id];
+
+            float sim = query.dot(
+                data_eigen_.row(global_id).transpose()
+            );
+
+            candidates.emplace_back(sim, id);
+        }
+
+        // Highest query similarity first.
+        sort(candidates.begin(), candidates.end(),
+            [](const auto& a, const auto& b) {
+                return a.first > b.first;
+            }
+        );
+
+        vector<uint> selected;
+        vector<uint> discarded;
+
+        selected.reserve(M);
+
+        // HNSW diversity heuristic.
+        for (const auto& [query_sim, candidate] : candidates) {
+
+            if (selected.size() >= M)
+                break;
+
+            bool good = true;
+
+            uint candidate_global = local_to_global_[candidate];
+
+            for (uint chosen : selected) {
+
+                uint chosen_global = local_to_global_[chosen];
+
+                float similarity = data_eigen_.row(candidate_global).dot(
+                    data_eigen_.row(chosen_global)
+                );
+
+                if (similarity > query_sim) {
+                    good = false;
+                    break;
+                }
+            }
+
+            if (good)
+                selected.push_back(candidate);
+            else
+                discarded.push_back(candidate);
+        }
+
+        // Keep pruned connections.
+        for (uint id : discarded) {
+            if (selected.size() >= M)
+                break;
+
+            selected.push_back(id);
+        }
+
+        return selected;
+    }
+
 
 };
 

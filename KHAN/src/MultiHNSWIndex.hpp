@@ -232,7 +232,7 @@ public:
                 HNSW* mini_graph = mini_hnsw.graph.get();
 
                 if(mini_hnsw.graph->max_layer_ == 0){
-                    // mini_hnsw.graph->promote();
+                    mini_hnsw.graph->promote();
                 }
                 global_layer_.unify(mini_graph);
                 
@@ -366,6 +366,7 @@ public:
         for(uint &x : global_seen_reset_) global_seen[x] = false;
         global_seen_reset_.clear();
         auto result = Found_Neighbors.get_container();
+        stats["dot_prods_taken"] = cache_.size();
 
         cache_.reset();
 
